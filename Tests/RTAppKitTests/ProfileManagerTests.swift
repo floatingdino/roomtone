@@ -23,6 +23,38 @@ final class ProfileManagerTests: XCTestCase {
         XCTAssertLessThan(maxDiff, tolerance, "EQ responses differ by \(maxDiff) dB", file: file, line: line)
     }
 
+    /// An open profile screen shows a profile the calibration wizard just saved, without losing unsaved edits.
+    func testAnOpenProfileScreenGoesToANewCalibration() async throws {
+        let h = try Harness(audio: .loopback(gainDB: 20, noiseDBFS: -100, roomMode: nil)); defer { h.cleanup() }
+        let app = await h.makeApp()
+        let old = try app.save(richProfile())
+        let m = app.makeProfileManager()
+        XCTAssertEqual(m.selectedProfileID, old.id)
+        let w = app.makeWizard()
+        w.outputUID = Devices.virtualLoop.uid
+        w.outputChannels = [0]
+        w.inputUID = Devices.virtualLoop.uid
+        w.sweepDuration = 3
+        await w.playLevelCheck()
+        await w.measureNextPosition()
+        await w.runFit()
+        w.saveProfile()
+        let first = try XCTUnwrap(w.savedProfile, "\(String(describing: w.error))")
+        XCTAssertTrue(app.profiles.contains { $0.id == first.id })
+        XCTAssertEqual(m.selectedProfileID, first.id)
+        XCTAssertEqual(m.draft?.id, first.id)
+
+        m.setPreamp(-9)
+        w.profileName = "Second"
+        w.saveProfile()
+        let second = try XCTUnwrap(w.savedProfile)
+        XCTAssertNotEqual(second.id, first.id)
+        XCTAssertTrue(app.profiles.contains { $0.id == second.id })
+        XCTAssertEqual(m.draft?.id, first.id, "unsaved edits stay")
+        XCTAssertEqual(m.draft?.preampDB, -9)
+        XCTAssertTrue(m.notice?.contains("Second") == true)
+    }
+
     func testImportExportRoundTripsThroughViewModel() async throws {
         let h = try Harness(); defer { h.cleanup() }
         let app = await h.makeApp()

@@ -93,6 +93,8 @@ public final class AppModel {
     @ObservationIgnored private var effectsGeneration = 0
 
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+    /// The profile managers of open windows.
+    @ObservationIgnored private let profileManagers = NSHashTable<ProfileManagerModel>.weakObjects()
     @ObservationIgnored private var storeToken: UUID?
     @ObservationIgnored private var launched = false
     /// A start was refused because the default output was Roomtone's own virtual device: start as soon as a
@@ -534,7 +536,14 @@ public final class AppModel {
 
     public func makeWizard() -> MeasurementWizardModel { MeasurementWizardModel(app: self) }
     public func makeHeadphoneLibrary() -> HeadphoneLibraryModel { HeadphoneLibraryModel(app: self) }
-    public func makeProfileManager() -> ProfileManagerModel { ProfileManagerModel(app: self) }
+    public func makeProfileManager() -> ProfileManagerModel {
+        let m = ProfileManagerModel(app: self)
+        profileManagers.add(m)
+        return m
+    }
+
+    /// A calibration just saved profile `id`: open profile screens go to it.
+    func showCalibratedProfile(_ id: UUID) { profileManagers.allObjects.forEach { $0.showNewProfile(id) } }
     public func makeEffects() -> EffectsModel { EffectsModel(app: self) }
     /// The guided "Calibrate a microphone" flow (T26).
     public func makeMicCalibrator() -> MicTransferCalibrationModel { MicTransferCalibrationModel(app: self) }

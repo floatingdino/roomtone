@@ -36,6 +36,13 @@ public final class ProfileManagerModel {
         isDirty = false
     }
 
+    /// Opens a profile saved elsewhere (a finished calibration). Unsaved edits stay open; the new profile is then
+    /// only pointed out.
+    func showNewProfile(_ id: UUID) {
+        guard let p = app.profile(id: id) else { return }
+        if isDirty { notice = "“\(p.name)” was added to the list." } else { selectedProfileID = id }
+    }
+
     public func rename(_ id: UUID, to name: String) {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !n.isEmpty else { return }

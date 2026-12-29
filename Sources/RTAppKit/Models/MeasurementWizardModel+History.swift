@@ -31,7 +31,7 @@ extension MeasurementWizardModel {
         }
         let quality = MeasurementHistoryEntry.Quality(verdict: worst?.verdict.name ?? o.verdict.name, usableRange: usable,
                                                       notes: Array((worst?.issues.map(\.message) ?? []).prefix(5)))
-        let sweep = MeasurementHistoryEntry.Sweep(durationSeconds: sweepDuration, repeats: sweepRepeats, levelDBFS: levelDBFS,
+        let sweep = MeasurementHistoryEntry.Sweep(durationSeconds: o.sweep?.duration ?? sweepDuration, repeats: o.sweep?.repeats ?? sweepRepeats, levelDBFS: levelDBFS,
                                                   sampleRate: o.sampleRate)
         var e = MeasurementHistoryEntry(profile: profile, output: out, origin: .wizard, date: app.environment.now(),
                                         outputChannels: historyOutputChannels, micCalibration: app.micCals.entry(id: micCalID)?.id,

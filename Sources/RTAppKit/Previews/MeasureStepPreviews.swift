@@ -13,10 +13,13 @@ final class PreviewPositionsRunner: MeasurementAudioRunning, @unchecked Sendable
     /// Which spot the next sweeps are "measured" at (changes the room modes).
     var spot: Int { get { lock.withLock { _spot } } set { lock.withLock { _spot = newValue } } }
     /// The mic is aimed differently (a 90° capsule pointed at the speakers): −9 dB above ~6 kHz.
+    /// Background noise, linear.
+    var noise: Double { get { lock.withLock { _noise } } set { lock.withLock { _noise = newValue } } }
+    private var _noise = 0.0002
     var tilted: Bool { get { lock.withLock { _tilted } } set { lock.withLock { _tilted = newValue } } }
 
     func playRecord(_ r: PlayRecordRequest, signal: [Float]) async throws -> RecordedTake {
-        let (spot, tilted) = lock.withLock { (_spot, _tilted) }
+        let (spot, tilted, noise) = lock.withLock { (_spot, _tilted, _noise) }
         let secondSpeaker = r.outputChannels.contains(2) && !r.outputChannels.contains(1)
         let ceiling = Float(pow(10, r.maxOutputGainDB / 20))
         let peak = signal.reduce(Float(0)) { max($0, abs($1)) }
@@ -34,7 +37,7 @@ final class PreviewPositionsRunner: MeasurementAudioRunning, @unchecked Sendable
         var mic = [Float](repeating: 0, count: 60) + x[0].prefix(n - 60)
         for i in 0..<n {
             state = state &* 6364136223846793005 &+ 1442695040888963407
-            mic[i] += Float(Double(state >> 11) / Double(1 << 53) * 2 - 1) * 0.0002
+            mic[i] += Float((Double(state >> 11) / Double(1 << 53) * 2 - 1) * noise)
         }
         var rows = [mic]
         if r.inputChannels.count > 1 { rows.append(signal.map { $0 * scale } + [Float](repeating: 0, count: n - signal.count)) }
@@ -47,7 +50,7 @@ final class PreviewPositionsRunner: MeasurementAudioRunning, @unchecked Sendable
 enum MeasureStepPreviews {
     /// Names of the files written (without extension).
     static let names = ["wizard-3-measure-map", "wizard-3-measure-overlay", "wizard-3-measure-done", "wizard-lr-3-measure",
-                        "wizard-3-measure-moving-live", "wizard-3-measure-moving-done"]
+                        "wizard-3-measure-live", "wizard-3-measure-ask", "wizard-3-measure-moving-live", "wizard-3-measure-moving-done"]
 
     /// Returns problems (empty when every scene reached its expected state).
     static func render(root: URL, save: (String, AnyView, CGSize, Bool) -> Void) async -> [String] {
@@ -129,6 +132,37 @@ enum MeasureStepPreviews {
         if lr.takes.count != 2 || lr.rightOutcome == nil { problems.append("measure preview: left/right positions missing") }
         if let e = lr.error { problems.append("measure preview L/R: \(e.title): \(e.message)") }
 
+        // A second sweep halfway, over the first; then the question when the volume limit is in the way.
+        let live = LiveSweepPreviewRunner(room: runner)
+        env.audio = live
+        let lapp = AppModel(environment: env)
+        lapp.settings.update { $0.introAcknowledged = true; $0.setupAssistantSeen = true }
+        await lapp.launch()
+        let lw = lapp.makeWizard()
+        lw.outputUID = PreviewDevices.interface.uid
+        lw.inputUID = PreviewDevices.interface.uid
+        lw.inputChannel = 1
+        lw.loopbackChannel = 0
+        lw.outputChannels = [1]
+        lw.physicalOutputConfirmed = true
+        lw.sweepDuration = 3
+        lw.goTo(.levelCheck)
+        for _ in 0..<2 { lw.raiseCeiling() }   // the sweeps go up to it by themselves
+        runner.spot = 1; runner.noise = 0.004
+        await lw.playLevelCheck()
+        live.pause(atSweep: 2)
+        async let sweeps: Void = lw.measureNextPosition()
+        await live.waitUntilPaused()
+        for _ in 0..<200 where (lw.liveSweep?.trace?.count ?? 0) < 12 { try? await Task.sleep(nanoseconds: 10_000_000) }
+        save("wizard-3-measure-live", AnyView(WizardView(wizard: lw)), size, false)
+        if (lw.liveSweep?.trace?.count ?? 0) < 12 || lw.liveSweep?.average == nil { problems.append("live sweep preview: no curve while sweeping") }
+        live.resume()
+        await sweeps
+        save("wizard-3-measure-ask", AnyView(WizardView(wizard: lw)), size, false)
+        if lw.sweepRequest == nil { problems.append("live sweep preview: no question (confidence \(lw.measurementConfidence?.percent ?? -1))") }
+        if let e = lw.error { problems.append("live sweep preview: \(e.title): \(e.message)") }
+        runner.noise = 0.0002
+
         // T38: moving mic — mid-capture (progress ring, live average) and finished. A fresh app on the same preview
         // environment, with a runner whose mic moves and that pauses once so the running state can be rendered.
         let moving = MovingMicPreviewRunner(room: runner, pauseAtCall: 10)
@@ -200,6 +234,43 @@ final class MovingMicPreviewRunner: MeasurementAudioRunning, @unchecked Sendable
 
     func resume() {
         let c: CheckedContinuation<Void, Never>? = lock.withLock { let c = paused; paused = nil; return c }
+        c?.resume()
+    }
+}
+
+/// Streams the room's recording and holds one sweep halfway, so the renderer can capture the live curve.
+final class LiveSweepPreviewRunner: MeasurementAudioRunning, @unchecked Sendable {
+    private let room: any MeasurementAudioRunning
+    private let lock = NSLock()
+    private var countdown = 0
+    private var held: CheckedContinuation<Void, Never>?
+
+    init(room: any MeasurementAudioRunning) { self.room = room }
+
+    /// Holds the `n`th sweep from now.
+    func pause(atSweep n: Int) { lock.withLock { countdown = n } }
+
+    func playRecord(_ r: PlayRecordRequest, signal: [Float]) async throws -> RecordedTake { try await room.playRecord(r, signal: signal) }
+
+    func playRecord(_ r: PlayRecordRequest, signal: [Float], onCapture: @escaping @Sendable ([[Float]]) -> Void) async throws -> RecordedTake {
+        let take = try await room.playRecord(r, signal: signal)
+        let hold = lock.withLock { () -> Bool in countdown -= 1; return countdown == 0 }
+        let cut = (take.recording.first?.count ?? 0) * 6 / 10
+        onCapture(take.recording.map { Array($0.prefix(cut)) })
+        if hold {
+            await withCheckedContinuation { c in lock.withLock { held = c } }
+        }
+        onCapture(take.recording.map { Array($0.dropFirst(cut)) })
+        return take
+    }
+
+    /// Returns once the sweep is held, or after 30 s when it never plays (the scene then reports what is missing).
+    func waitUntilPaused() async {
+        for _ in 0..<3_000 where lock.withLock({ held == nil }) { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    func resume() {
+        let c: CheckedContinuation<Void, Never>? = lock.withLock { let c = held; held = nil; countdown = 0; return c }
         c?.resume()
     }
 }

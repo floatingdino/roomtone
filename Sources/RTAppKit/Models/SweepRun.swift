@@ -10,7 +10,7 @@ import Observation
 public final class SweepRun {
     /// A run is playing or being analysed and hasn't been stopped yet.
     public private(set) var canAbandon = false
-    @ObservationIgnored private var abandoned = false
+    @ObservationIgnored private(set) var abandoned = false
     @ObservationIgnored private var playback: Task<RecordedTake, Error>?
 
     func begin() { abandoned = false; canAbandon = true }
@@ -29,9 +29,14 @@ public final class SweepRun {
     }
 
     /// Plays one sweep of the run in a task `abandon()` can cancel.
-    func play(_ audio: MeasurementAudioRunning, _ request: PlayRecordRequest, signal: [Float]) async throws -> RecordedTake {
+    /// `onCapture` receives the recording while it is made.
+    func play(_ audio: MeasurementAudioRunning, _ request: PlayRecordRequest, signal: [Float],
+              onCapture: (@Sendable ([[Float]]) -> Void)? = nil) async throws -> RecordedTake {
         try checkNotAbandoned()
-        let task = Task { try await audio.playRecord(request, signal: signal) }
+        let task = Task {
+            if let onCapture { return try await audio.playRecord(request, signal: signal, onCapture: onCapture) }
+            return try await audio.playRecord(request, signal: signal)
+        }
         playback = task
         defer { playback = nil }
         let take = try await task.value

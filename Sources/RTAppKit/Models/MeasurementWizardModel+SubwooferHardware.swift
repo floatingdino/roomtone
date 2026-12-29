@@ -108,14 +108,18 @@ extension MeasurementWizardModel {
         return nil
     }
 
-    private func hardwareSweep(_ what: String, status: String) async -> PositionMeasurement? {
+    /// Band the advice is worked out over, Hz.
+    private static let hardwareBand: ClosedRange<Double> = 20...300
+
+    private func hardwareSweep(_ purpose: AdaptiveSweepRun.Purpose, _ what: String, label: String, status: String, resuming: AdaptiveSweepRun?) async -> PositionMeasurement? {
         guard !busy else { return nil }
         guard hasSharedSubwoofer, canStartMeasuring else {
             error = ErrorMapper.map(levelRefusal ?? setupProblems.first ?? .levelNotChecked)
             return nil
         }
         do {
-            let m = try await sweepOnce(channels: hardwareSweepChannels, status: status)
+            let pass = makePass(label: label, channels: hardwareSweepChannels, role: .subwoofer, wanted: Self.hardwareBand)
+            let m = try await sweepOnce(resuming ?? AdaptiveSweepRun(purpose: purpose, passes: [pass], index: 0), status: status)
             error = nil
             hardwareProblem = hardwareRefusal(m, what: what)
             return hardwareProblem == nil ? m : nil
@@ -129,16 +133,20 @@ extension MeasurementWizardModel {
     }
 
     /// Explicit user action: sweep the main speakers with the subwoofer switched off.
-    public func measureHardwareMains() async {
-        guard let m = await hardwareSweep("the main speakers", status: "Measuring the main speakers alone…") else { return }
+    public func measureHardwareMains() async { await measureHardwareMains(resuming: nil) }
+
+    func measureHardwareMains(resuming: AdaptiveSweepRun?) async {
+        guard let m = await hardwareSweep(.hardwareMains, "the main speakers", label: "Main speakers", status: "Measuring the main speakers alone…", resuming: resuming) else { return }
         hardwareMains = m
         hardwareCheck = nil
         refreshHardwareAdvice()
     }
 
     /// Explicit user action: sweep the subwoofer with the main speakers switched off and its low-pass fully open.
-    public func measureHardwareSubwoofer() async {
-        guard let m = await hardwareSweep("the subwoofer", status: "Measuring the subwoofer alone…") else { return }
+    public func measureHardwareSubwoofer() async { await measureHardwareSubwoofer(resuming: nil) }
+
+    func measureHardwareSubwoofer(resuming: AdaptiveSweepRun?) async {
+        guard let m = await hardwareSweep(.hardwareSubwoofer, "the subwoofer", label: "Subwoofer", status: "Measuring the subwoofer alone…", resuming: resuming) else { return }
         hardwareSubwoofer = m
         hardwareCheck = nil
         refreshHardwareAdvice()
@@ -159,9 +167,12 @@ extension MeasurementWizardModel {
     }
 
     /// Explicit user action: sweep mains and subwoofer together with the controls set, and read back where they are.
-    public func checkHardwareSettings() async {
+    public func checkHardwareSettings() async { await checkHardwareSettings(resuming: nil) }
+
+    func checkHardwareSettings(resuming: AdaptiveSweepRun?) async {
         guard let advice = hardwareAdvice, let r = hardwareResponses else { return }
-        guard let m = await hardwareSweep("the main speakers and subwoofer together", status: "Checking the subwoofer's settings…") else { return }
+        guard let m = await hardwareSweep(.hardwareCheck, "the main speakers and subwoofer together", label: "Main speakers and subwoofer",
+                                          status: "Checking the subwoofer's settings…", resuming: resuming) else { return }
         do {
             let reading = try SubwooferHardwareAdvisor.identify(mains: r.mains, sub: r.sub, combined: m.response, options: hardwareOptions)
             hardwareCheck = Self.hardwareCheck(reading: reading, advice: advice, measured: m.response)

@@ -313,6 +313,16 @@ public struct RecordedTake: Sendable {
 /// Cancelling the calling task stops the output at once and throws `CancellationError`.
 public protocol MeasurementAudioRunning: Sendable {
     func playRecord(_ request: PlayRecordRequest, signal: [Float]) async throws -> RecordedTake
+    /// The same, handing over the recording while it is made: each call has the samples since the last one, one row per
+    /// input channel. Called off the main thread.
+    func playRecord(_ request: PlayRecordRequest, signal: [Float], onCapture: @escaping @Sendable ([[Float]]) -> Void) async throws -> RecordedTake
+}
+
+extension MeasurementAudioRunning {
+    /// Runners that can't stream just return the finished take.
+    public func playRecord(_ request: PlayRecordRequest, signal: [Float], onCapture: @escaping @Sendable ([[Float]]) -> Void) async throws -> RecordedTake {
+        try await playRecord(request, signal: signal)
+    }
 }
 
 // MARK: - Permissions, files, system

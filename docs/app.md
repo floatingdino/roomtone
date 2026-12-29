@@ -148,6 +148,17 @@ step.
    several positions the step stays until **Next: Result** (or "Continue with N of M" early). Analysis averages
    repeats, uses the conformance study's room gate (125 ms half-Hann / 500 ms Tukey 0.5), applies the mic calibration
    and, with a loopback channel, reports the acoustic delay.
+   **Adaptive sweeps** (`AppSettings.adaptiveSweeps`, default on; `MeasurementWizardModel+Sweeps.swift`): each play is one
+   sweep, analysed at once, merged with the earlier ones of that speaker and spot (`RTMeasure.SweepCombiner`, SNR-weighted)
+   and scored (`SweepConfidence`: effective SNR 5 dB → 0, 35 dB → 1; mean of the band average and the worst octave,
+   lowered when repeats disagree by more than 1 dB RMS). `SweepPlanner` then finishes (≥ 90%), plans the next sweep (only
+   the weak range, the shortest length that closes the gap, at most +6 dB, within the ceiling and −6 dBFS input peak;
+   −6 dB after clipping) or asks (`sweepRequest`: raise the volume limit, clipping, sweep not found, dropouts, sweeps
+   disagree, too noisy). At most 6 sweeps and 60 s after the first; "Sweep more" adds 3 sweeps and 45 s. The app never
+   raises the ceiling itself, and a sweep that wasn't heard is never answered with more volume. A run that asks ends;
+   `continueSweeps`/`acceptSweeps` pick it up with what was captured, before the other speaker is swept. Off: exactly the
+   chosen length × repeats. Every sweep streams its recording (`playRecord(_:signal:onCapture:)`) into
+   `RTMeasure.LiveSweepTrace` for the live plot (`liveSweepPlot`), a display estimate only.
 4. *Result*: plot with the trusted (usable) range shaded and a plain-language verdict: trusted range,
    noisy bands, the T19 sweep recommendation, mains hum / tonal noise (fans, HVAC), dropouts, mic distance.
    Refused (no fit possible) when the recording clipped, the sweep wasn't found, or less than two octaves

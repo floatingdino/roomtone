@@ -14,6 +14,8 @@ import Observation
 /// - nothing plays except from an explicit call (`playLevelCheck`, `measureNextPosition`, `runVerification`);
 /// - every play uses the current level (changed in 3 dB or, optionally, 1 dB steps), capped by the ceiling
 ///   (default −40 dBFS, raised by the user in 6 dB steps up to the −6 dBFS hard maximum), passed as `maxOutputGainDB`;
+/// - with `adaptiveSweeps` a follow-up sweep may be up to 6 dB louder than the last, within that ceiling and the input's
+///   headroom; only the user raises the ceiling (MeasurementWizardModel+Sweeps.swift);
 /// - a physical (non-virtual) output requires `physicalOutputConfirmed`; only then is
 ///   `allowPhysicalOutput` set on the request;
 /// - a clipping or silent level check blocks the sweep; an unusable measurement blocks the fit;
@@ -55,13 +57,13 @@ public final class MeasurementWizardModel {
     @ObservationIgnored public let app: AppModel
     @ObservationIgnored private var audio: MeasurementAudioRunning { app.environment.audio }
 
-    public private(set) var step: Step = .setup
-    public private(set) var busy = false
-    @ObservationIgnored private let sweepRun = SweepRun()
+    public internal(set) var step: Step = .setup
+    public internal(set) var busy = false
+    @ObservationIgnored let sweepRun = SweepRun()
     /// A sweep run is playing or being analysed and can be stopped (`abandonSweep`).
     public var canAbandonSweep: Bool { sweepRun.canAbandon }
     public private(set) var progress: Double = 0
-    public private(set) var statusText: String?
+    public internal(set) var statusText: String?
     public var error: UserFacingError?
 
     // MARK: Setup
@@ -93,12 +95,17 @@ public final class MeasurementWizardModel {
     public var sweepDuration: Double = 6
     /// Back-to-back sweeps per pass, synchronously averaged (1…8).
     public var sweepRepeats: Int = 1
+    /// Let the confidence reached decide how many sweeps follow the first, over which frequencies, how long and how loud
+    /// (within the volume limit). Off: exactly `sweepRepeats` sweeps of `sweepDuration` at the checked level.
+    public var adaptiveSweeps = true {
+        didSet { if adaptiveSweeps != oldValue { clearSweepRequest(); app.settings.update { $0.adaptiveSweeps = adaptiveSweeps } } }
+    }
     public var physicalOutputConfirmed = false
 
     // MARK: Level
-    public private(set) var levelDBFS: Double = AudioSafety.defaultCeilingDBFS
+    public internal(set) var levelDBFS: Double = AudioSafety.defaultCeilingDBFS
     public private(set) var ceilingDBFS: Double = AudioSafety.defaultCeilingDBFS
-    public private(set) var lastReading: LevelReading?
+    public internal(set) var lastReading: LevelReading?
     /// Level buttons move in 1 dB (on) or 3 dB (off) steps. The ceiling and the −6 dBFS hard maximum are unchanged.
     public var fineLevelSteps = false
     /// Continuous input meter (level step): mic channel first, then the loopback channel if any.
@@ -106,6 +113,18 @@ public final class MeasurementWizardModel {
     public private(set) var liveMeterRunning = false
     @ObservationIgnored private var liveMeter: InputMeterControlling?
     @ObservationIgnored private var liveMeterTask: Task<Void, Never>?
+
+    // MARK: Sweeping — state; behaviour in MeasurementWizardModel+Sweeps.swift
+    /// The sweep being captured (nil when none is).
+    public internal(set) var liveSweep: LiveSweep?
+    /// The sweeps stopped with a question (nil: nothing to decide).
+    public internal(set) var sweepRequest: PendingSweepRequest?
+    @ObservationIgnored var pendingRun: AdaptiveSweepRun?
+    /// The user asked for no further sweeps after the running one.
+    public internal(set) var sweepStopRequested = false
+    /// Level of the subwoofer's sweeps once it differs from `levelDBFS`, and the last level it was heard at.
+    var subwooferLevelDBFS: Double?
+    var subwooferHeardLevelDBFS: Double?
 
     // MARK: Measure / result
     /// T34: the measured spots, in spot order (one take per spot; a redo replaces it).
@@ -246,6 +265,7 @@ public final class MeasurementWizardModel {
         self.app = app
         sweepDuration = app.settings.settings.sweepDuration
         sweepRepeats = min(max(app.settings.settings.sweepRepeats, WizardAnalysis.sweepRepeatRange.lowerBound), WizardAnalysis.sweepRepeatRange.upperBound)
+        adaptiveSweeps = app.settings.settings.adaptiveSweeps
         refreshDevices()
         let s = app.settings.settings
         if let o = s.lastMeasurementOutputUID, outputs.contains(where: { $0.uid == o }) { outputUID = o }
@@ -332,7 +352,7 @@ public final class MeasurementWizardModel {
     /// Estimated playback time of all sweeps still to come for a full measurement (positions × passes), seconds.
     public var estimatedTotalSeconds: Double {
         Double(positions * sweepPasses.count)
-            * WizardAnalysis.passSeconds(duration: sweepDuration, repeats: sweepRepeats, sampleRate: outputDevice?.sampleRate ?? 48_000)
+            * WizardAnalysis.passSeconds(duration: sweepDuration, repeats: repeatsPerPlay, sampleRate: outputDevice?.sampleRate ?? 48_000)
     }
 
     /// "≈ 1 min 10 s of sweeps (2 positions × left + right, 6 s × 3)".
@@ -344,8 +364,8 @@ public final class MeasurementWizardModel {
         let t = Int(estimatedTotalSeconds.rounded())
         let time = t >= 60 ? "\(t / 60) min \(t % 60) s" : "\(t) s"
         let what = (positions > 1 ? "\(positions) positions × " : "") + (isLeftRight ? "left + right, " : "")
-            + SweepSettings(duration: sweepDuration, repeats: sweepRepeats).label + (sweepRepeats > 1 ? "" : " sweep")
-        return "≈ \(time) of playback (\(what))"
+            + SweepSettings(duration: sweepDuration, repeats: repeatsPerPlay).label + (repeatsPerPlay > 1 ? "" : " sweep")
+        return "≈ \(time) of playback (\(what))" + (adaptiveSweeps ? ", more only where the first sweep isn't enough" : "")
     }
 
     private func targetChanged() {
@@ -362,7 +382,7 @@ public final class MeasurementWizardModel {
 
     /// Changing anything that affects the signal path makes the last level reading stale.
     private func invalidateLevel() {
-        if step <= .levelCheck { lastReading = nil }
+        if step <= .levelCheck { lastReading = nil; subwooferLevelDBFS = nil; subwooferHeardLevelDBFS = nil }
     }
 
     /// The selected target, with parametric controls applied for parametric room targets.
@@ -447,6 +467,7 @@ public final class MeasurementWizardModel {
         }
         error = nil
         if s != .levelCheck { stopLiveMeter() }
+        if s != step { clearSweepRequest() }
         step = s
         // The fit step's options (arrival alignment) may have changed since the sub was measured.
         if s == .subwoofer, subwooferMeasurement != nil { startSubwooferRefresh() }
@@ -463,6 +484,7 @@ public final class MeasurementWizardModel {
         let order = steps
         guard let prev = order.firstIndex(of: step).map({ $0 > 0 ? order[$0 - 1] : nil }) ?? Step(rawValue: step.rawValue - 1) else { return }
         if prev != .levelCheck { stopLiveMeter() }
+        clearSweepRequest()
         step = prev
     }
 
@@ -520,8 +542,9 @@ public final class MeasurementWizardModel {
 
     /// The current level step, dB (1 with `fineLevelSteps`, else 3).
     public var levelStepDB: Double { fineLevelSteps ? AudioSafety.fineLevelStep : AudioSafety.levelStep }
-    public func raiseLevel() { levelDBFS = AudioSafety.raisedLevel(levelDBFS, ceiling: ceilingDBFS, step: levelStepDB); lastReading = nil }
-    public func lowerLevel() { levelDBFS = AudioSafety.loweredLevel(levelDBFS, step: levelStepDB); lastReading = nil }
+    public func raiseLevel() { levelDBFS = AudioSafety.raisedLevel(levelDBFS, ceiling: ceilingDBFS, step: levelStepDB); forgetReadings() }
+    public func lowerLevel() { levelDBFS = AudioSafety.loweredLevel(levelDBFS, step: levelStepDB); forgetReadings() }
+    private func forgetReadings() { lastReading = nil; subwooferLevelDBFS = nil; subwooferHeardLevelDBFS = nil }
     /// Explicitly allow louder playback (does not change the level itself).
     public func raiseCeiling() { ceilingDBFS = AudioSafety.raisedCeiling(ceilingDBFS) }
 
@@ -529,7 +552,15 @@ public final class MeasurementWizardModel {
     public var readingIsCurrent: Bool { lastReading?.levelDBFS == levelDBFS }
 
     public var levelRefusal: WizardRefusal? {
-        guard let r = lastReading, readingIsCurrent else { return .levelNotChecked }
+        guard let r = lastReading else { return .levelNotChecked }
+        if !readingIsCurrent {
+            // The level was changed on a sweeping step: go by what the last reading predicts, up to 6 dB louder.
+            let change = levelDBFS - r.levelDBFS
+            if r.verdict == .noSignal { return .noInputSignal }
+            if change > SweepPlanner.maxLevelStepDB + 0.01 { return .levelNotChecked }
+            if r.verdict == .clipping { return change <= -AudioSafety.levelStep + 0.01 ? nil : .inputClipping }
+            return r.peakDBFS + change >= LevelReading.clipDBFS ? .inputClipping : nil
+        }
         switch r.verdict {
         case .clipping: return .inputClipping
         case .noSignal: return .noInputSignal
@@ -540,10 +571,10 @@ public final class MeasurementWizardModel {
     public var canStartMeasuring: Bool { canLeaveSetup && levelRefusal == nil }
 
     /// Builds the guarded play request for the current setup and level.
-    func makeRequest(tail: Double = 0.5, outputChannels channels: [Int]? = nil) throws -> (PlayRecordRequest, DeviceSummary) {
+    func makeRequest(tail: Double = 0.5, outputChannels channels: [Int]? = nil, level: Double? = nil) throws -> (PlayRecordRequest, DeviceSummary) {
         if let p = setupProblems.first { throw p }
         guard let o = outputDevice, let i = inputDevice else { throw WizardRefusal.noOutputSelected }
-        let ceiling = AudioSafety.sessionCeiling(level: levelDBFS, ceiling: ceilingDBFS)
+        let ceiling = AudioSafety.sessionCeiling(level: level ?? levelDBFS, ceiling: ceilingDBFS)
         guard ceiling <= AudioSafety.hardMaxDBFS else { throw WizardRefusal.levelAboveHardMaximum }
         let inputs = [inputChannel] + (loopbackChannel.map { [$0] } ?? [])
         let req = PlayRecordRequest(outputUID: o.uid, outputChannels: channels ?? levelCheckChannels, inputUID: i.uid,
@@ -553,7 +584,7 @@ public final class MeasurementWizardModel {
     }
 
     /// Makes sure the microphone may be used (prompts once if undetermined).
-    private func ensureMicrophone() async throws {
+    func ensureMicrophone() async throws {
         if app.safeMode { throw WizardRefusal.safeMode }
         switch app.environment.permissions.microphone() {
         case .granted: return
@@ -695,7 +726,7 @@ public final class MeasurementWizardModel {
         return "no measurement"
     }
 
-    private func passLabel(_ pass: Int) -> String {
+    func passLabel(_ pass: Int) -> String {
         isLeftRight ? (pass == 0 ? "left speaker" : "right speaker") : ""
     }
 
@@ -723,37 +754,38 @@ public final class MeasurementWizardModel {
         takesChanged()
     }
 
-    private func measure(spot: Int) async {
+    /// Sweeps `spot` (each speaker until its confidence is reached), or carries on with a run that stopped to ask.
+    func measure(spot: Int, resuming: AdaptiveSweepRun? = nil) async {
         guard !busy else { return }
         guard canStartMeasuring else { return refuse(levelRefusal ?? setupProblems.first ?? .levelNotChecked) }
         // A (re)measurement always happens on the Measure step: it replaces the average a later step was built on.
         if step != .measure { step = .measure }
         do {
-            let passes = sweepPasses
-            let requests = try passes.map { try makeRequest(tail: 0.5, outputChannels: $0) }
+            var run = resuming ?? AdaptiveSweepRun(purpose: .position(spot), passes: sweepPasses.enumerated().map { k, channels in
+                makePass(label: isLeftRight ? (k == 0 ? "Left speaker" : "Right speaker") : "Speakers", channels: channels, role: .main)
+            }, index: 0)
+            _ = try run.passes.map { try makeRequest(outputChannels: $0.channels) }   // refuse before anything plays
             try await ensureMicrophone()
             stopLiveMeter()
             guard let o = outputDevice else { throw WizardRefusal.noOutputSelected }
-            let sweep = LogSweep(config: WizardAnalysis.sweepConfig(sampleRate: o.sampleRate, levelDBFS: levelDBFS,
-                                                                    duration: sweepDuration, repeats: sweepRepeats))
+            clearSweepRequest()
             beginSweepRun()
             defer { endSweepRun() }
-            let micCal = effectiveMicCalibration
-            var measured: [PositionMeasurement] = []
-            for (k, (req, _)) in requests.enumerated() {
-                let where_ = positions > 1 ? "position \(spot) of \(positions)" : ""
-                let what = [where_, passLabel(k)].filter { !$0.isEmpty }.joined(separator: " — ")
-                statusText = what.isEmpty ? "Measuring…" : "Measuring \(what)…"
-                let seconds = Double(sweep.playback.count) / o.sampleRate + req.tailSeconds
-                let ticker = startProgress(seconds: seconds)
-                defer { ticker.cancel() }
-                let take = try await sweepRun.play(audio, req, signal: sweep.playback)
-                measured.append(try await Task.detached(priority: .userInitiated) {
-                    try WizardAnalysis.analyze(take: take, sweep: sweep, micCal: micCal)
-                }.value)
+            var request: SweepRequest?
+            while run.index < run.passes.count {
+                let k = run.index
+                if !run.passes[k].accepted {
+                    let where_ = positions > 1 ? "position \(spot) of \(positions)" : ""
+                    let what = [where_, passLabel(k)].filter { !$0.isEmpty }.joined(separator: " — ")
+                    request = try await sweep(&run.passes[k], status: what.isEmpty ? "Measuring…" : "Measuring \(what)…")
+                    // Ask now, not after the other speaker's sweeps.
+                    if request != nil, k + 1 < run.passes.count { ask(request!, run: run); error = nil; return }
+                }
+                run.index += 1
             }
             try sweepRun.checkNotAbandoned()
             // Store only after every pass of this position succeeded, so left and right stay paired.
+            let measured = run.passes.compactMap(\.measured)
             let take = PositionTake(spot: spot, left: measured[0], right: isLeftRight && measured.count > 1 ? measured[1] : nil,
                                     sampleRate: o.sampleRate)
             takes.removeAll { $0.spot == spot }
@@ -768,7 +800,10 @@ public final class MeasurementWizardModel {
             }
             takesChanged()
             error = nil
-            if isCentreOnly && allPositionsDone && outcome != nil { step = .result }
+            if let request {
+                run.index = run.passes.count - 1
+                ask(request, run: run)
+            } else if isCentreOnly && allPositionsDone && outcome != nil { step = .result }
         } catch is CancellationError {
             error = nil
         } catch {
@@ -778,7 +813,9 @@ public final class MeasurementWizardModel {
 
     /// Recomputes the running average(s) from `takes` and invalidates anything derived from the old average.
     private func takesChanged() {
-        let settings = SweepSettings(duration: sweepDuration, repeats: sweepRepeats)
+        clearSweepRequest()
+        let counts = takes.flatMap { [$0.left.sweepCount, $0.right?.sweepCount ?? 1] }
+        let settings = SweepSettings(duration: sweepDuration, repeats: adaptiveSweeps ? counts.max() ?? 1 : sweepRepeats)
         let rate = takes.first?.sampleRate ?? outputDevice?.sampleRate ?? 48_000
         // T38: a moving-mic capture is one take; its outcomes carry the capture summary instead of sweep settings.
         let moving = measureMethod == .movingMic ? movingMicSummaries : nil
@@ -798,6 +835,7 @@ public final class MeasurementWizardModel {
     /// Discards the measurements and returns to the level step.
     public func measureAgain() {
         guard !busy else { return }
+        clearSweepRequest()
         takes = []; droppedSpots = []; outcome = nil; rightOutcome = nil
         movingMicResults = []; movingMicLive = []; movingMicElapsed = 0   // T38
         fit = nil; stereoFit = nil; savedProfile = nil; verification = nil; rightVerification = nil
@@ -989,6 +1027,7 @@ public final class MeasurementWizardModel {
 
     /// The analyser's recommendation for a marginal measurement, as offered sweep settings (nil = none needed).
     public var suggestedSweep: (settings: SweepSettings, reaches: Bool, bands: [Double])? {
+        if adaptiveSweeps { return nil }   // already acted on, or asked, while sweeping
         let outs = [outcome, rightOutcome].compactMap { $0 }
         guard let o = outs.first else { return nil }
         let measured = o.sweep ?? SweepSettings(duration: sweepDuration, repeats: sweepRepeats)
@@ -1005,7 +1044,7 @@ public final class MeasurementWizardModel {
         measureAgain()
     }
 
-    private func startProgress(seconds: Double) -> Task<Void, Never> {
+    func startProgress(seconds: Double) -> Task<Void, Never> {
         progress = 0
         let start = Date()
         return Task { [weak self] in
@@ -1166,6 +1205,7 @@ public final class MeasurementWizardModel {
         let assignTo = assignToOutput ? outputDevice?.outputIdentity : nil
         do {
             savedProfile = try app.save(profile, assignTo: assignTo, dataSourceOnly: assignToDataSourceOnly)
+            if let id = savedProfile?.id { app.showCalibratedProfile(id) }
             recordHistory()   // T37: keep the measurement in the output's history
             step = .save
             error = nil
@@ -1190,11 +1230,16 @@ public final class MeasurementWizardModel {
 
     /// Explicit user action: sweep the subwoofer alone (plus the loopback output), full range, at the checked level,
     /// with the mic at the reference spot; then work out its level, delay, polarity and EQ (`refreshSubwoofer`).
-    public func measureSubwoofer() async {
+    public func measureSubwoofer() async { await measureSubwoofer(resuming: nil) }
+
+    func measureSubwoofer(resuming: AdaptiveSweepRun?) async {
         guard !busy else { return }
         guard fit != nil, let channels = subwooferSweepChannels else { return refuse(.noFit) }
         do {
-            subwooferMeasurement = try await sweepOnce(channels: channels, status: "Measuring the subwoofer…")
+            // What the crossover lets through and the sub's own EQ covers.
+            let pass = makePass(label: "Subwoofer", channels: channels, role: .subwoofer, wanted: 20...(2 * crossoverFrequency))
+            subwooferMeasurement = try await sweepOnce(resuming ?? AdaptiveSweepRun(purpose: .subwoofer, passes: [pass], index: 0),
+                                                       status: "Measuring the subwoofer…")
             savedProfile = nil; verification = nil; rightVerification = nil   // save again to keep the sub
             error = nil
             await refreshSubwoofer()
@@ -1205,26 +1250,21 @@ public final class MeasurementWizardModel {
         }
     }
 
-    /// One sweep on `channels` at the checked level, analysed: the same guarded request as every other sweep (setup
-    /// checks, level ceiling, physical-output confirmation, microphone permission). The caller checks `busy` first.
-    func sweepOnce(channels: [Int], status: String) async throws -> PositionMeasurement {
-        let (req, o) = try makeRequest(tail: 0.5, outputChannels: channels)
+    /// Sweeps the single pass of `run`: the same guarded request as every other sweep (setup checks, level ceiling,
+    /// physical-output confirmation, microphone permission). Returns the best measurement so far; when that isn't good
+    /// enough, `sweepRequest` says what to do. The caller checks `busy` first.
+    func sweepOnce(_ run: AdaptiveSweepRun, status: String) async throws -> PositionMeasurement {
+        var run = run
+        _ = try makeRequest(outputChannels: run.passes[0].channels, level: sweepLevel(run.passes[0].role))
         try await ensureMicrophone()
         stopLiveMeter()
-        let sweep = LogSweep(config: WizardAnalysis.sweepConfig(sampleRate: o.sampleRate, levelDBFS: levelDBFS,
-                                                                duration: sweepDuration, repeats: sweepRepeats))
+        clearSweepRequest()
         beginSweepRun()
         defer { endSweepRun() }
-        statusText = status
-        let ticker = startProgress(seconds: Double(sweep.playback.count) / o.sampleRate + req.tailSeconds)
-        defer { ticker.cancel() }
-        let micCal = effectiveMicCalibration
-        let take = try await sweepRun.play(audio, req, signal: sweep.playback)
-        let measured = try await Task.detached(priority: .userInitiated) {
-            try WizardAnalysis.analyze(take: take, sweep: sweep, micCal: micCal)
-        }.value
-        try sweepRun.checkNotAbandoned()
-        return measured
+        let request = try await sweep(&run.passes[0], status: status)
+        if let request { ask(request, run: run) }
+        guard let m = run.passes[0].measured else { throw MeasurementError.emptyInput }
+        return m
     }
 
     // MARK: Abandoning a sweep run
@@ -1238,7 +1278,7 @@ public final class MeasurementWizardModel {
     }
 
     private func beginSweepRun() {
-        busy = true
+        busy = true; sweepStopRequested = false
         sweepRun.begin()
     }
 
@@ -1260,7 +1300,7 @@ public final class MeasurementWizardModel {
             try await ensureMicrophone()
             guard let dev = outputDevice else { throw WizardRefusal.noOutputSelected }
             let sweep = LogSweep(config: WizardAnalysis.sweepConfig(sampleRate: dev.sampleRate, levelDBFS: levelDBFS,
-                                                                    duration: sweepDuration, repeats: sweepRepeats))
+                                                                    duration: sweepDuration, repeats: repeatsPerPlay))
             let fits: [FitResult] = stereoFit.map { [$0.left, $0.right] } ?? [fit]
             beginSweepRun()
             defer { endSweepRun() }
@@ -1271,9 +1311,9 @@ public final class MeasurementWizardModel {
                 let f = fits[min(k, fits.count - 1)]
                 statusText = isLeftRight ? "Verifying the \(passLabel(k)) through its correction…" : "Verifying through the correction…"
                 let signal = WizardAnalysis.correctedPlayback(sweep, eq: EQSettings(preampDB: f.preampDB, filters: f.filters))
-                let ticker = startProgress(seconds: Double(signal.count) / dev.sampleRate + req.tailSeconds)
-                defer { ticker.cancel() }
-                let take = try await sweepRun.play(audio, req, signal: signal)
+                let label = isLeftRight ? (k == 0 ? "Left speaker, corrected" : "Right speaker, corrected") : "Speakers, corrected"
+                let take = try await playSweep(req, sweep: sweep, signal: signal, live: LiveSweep(
+                    label: label, role: .main, number: 1, range: sweep.config.startFrequency...sweep.config.endFrequency, levelDBFS: levelDBFS))
                 let band = f.band, predicted = f.predicted, regions = f.leftAloneRegions
                 results.append(try await Task.detached(priority: .userInitiated) {
                     let m = try WizardAnalysis.analyze(take: take, sweep: sweep, micCal: micCal)

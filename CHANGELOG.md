@@ -18,9 +18,17 @@ All notable changes to Roomtone are listed here. The format follows
   ones and says what to turn. The phase switch needs a loopback cable.
 - **Stop sweep** (or Esc) wherever a sweep plays, in the calibration wizard and the microphone calibration: silences it
   at once and discards that run. Earlier measurements are kept.
+- The curve is drawn while each sweep plays, for the main speakers, the subwoofer and verification.
+- The wizard works out how far each measurement can be trusted, shows it as a confidence value, and adjusts the sweeps to
+  it: it stops as soon as 90% is reached, otherwise it sweeps the uncertain frequencies again, longer or louder (at most
+  6 dB per sweep and never above your volume limit). When it needs you, it asks on the spot. *Adjust sweeps
+  automatically* in Setup turns this off.
+- Sweep level and volume limit can be changed on the Measure, Sub setup and Subwoofer steps, without going back to the
+  level check. The subwoofer's sweeps have their own level.
 
 ### Changed
 
+- An open Profiles screen goes to a new calibration's profile as soon as it is saved (unsaved edits stay open).
 - The live spectrum follows the low end about twice as fast (shorter analysis window below 300 Hz). Pure tones
   below about 100 Hz spread slightly into the neighbouring bands as a result.
 - The correction uses about a third of the processor time it did, with exactly the same sound.

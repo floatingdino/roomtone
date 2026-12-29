@@ -244,6 +244,10 @@ final class WizardTests: XCTestCase {
         await w.playLevelCheck()
         XCTAssertTrue(w.lastReading?.allowsProceed == true)
         await w.measureNextPosition()
+        guard case .tooNoisy? = w.sweepRequest?.request else { return XCTFail("\(String(describing: w.sweepRequest))") }
+        XCTAssertTrue(h.audio.requests.allSatisfy { $0.maxOutputGainDB <= AudioSafety.defaultCeilingDBFS }, "never answered with more volume")
+        w.continueToResult()
+        XCTAssertNil(w.sweepRequest)
         let outcome = try XCTUnwrap(w.outcome, "\(String(describing: w.error))")
         XCTAssertFalse(outcome.isUsable)
         XCTAssertTrue(outcome.headline.hasPrefix("Not usable"))

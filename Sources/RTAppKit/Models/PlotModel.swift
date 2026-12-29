@@ -107,6 +107,8 @@ public struct PlotModel: Equatable, Sendable {
     public var regions: [PlotRegion] = []
     /// `dbRange` was picked from the data (re-picked when display smoothing changes) rather than given.
     public var dbRangeIsAutomatic = true
+    /// The curves are still being captured: no difference view, which would flip on and off as they grow.
+    public var isLive = false
     /// T56: the curves are deviations from the target (see `deviation()`); the target is the 0 dB line.
     public var isDeviation = false
     /// T56: in a deviation plot, the level target the curves were compared with (for the live spectrum overlay).
@@ -303,7 +305,7 @@ public extension PlotModel {
     }
 
     /// A difference view is possible: a target and at least one curve to compare with it.
-    var canShowDeviation: Bool { target != nil && !comparedTraces.isEmpty }
+    var canShowDeviation: Bool { !isLive && target != nil && !comparedTraces.isEmpty }
 
     /// Deviation of `trace` from the target at each of its points (log-frequency interpolation of the target);
     /// points outside the target's span are dropped.
