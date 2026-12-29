@@ -210,29 +210,13 @@ if [[ -d "$DIST/$APP_NAME.app" ]]; then
 fi
 
 say "Bundle the app (release)"
-"$ROOT/scripts/bundle.sh" --release --scratch-path "$SCRATCH" --sign "$IDENTITY"
+"$ROOT/scripts/bundle.sh" --release --scratch-path "$SCRATCH" --sign "$IDENTITY" --version "$VERSION"
 APP="$STAGE/$APP_NAME.app"
 ditto "$DIST/$APP_NAME.app" "$APP"
-ENTITLEMENTS="$STAGE/$APP_NAME.entitlements"
-cp "$DIST/$APP_NAME.entitlements" "$ENTITLEMENTS"
 rm -rf "$DIST/$APP_NAME.app"
 restore_dist
 
-sign_app() { # same arguments as scripts/bundle.sh
-    local args=(--force --options runtime --entitlements "$ENTITLEMENTS" --sign "$IDENTITY")
-    [[ "$IDENTITY" != "-" ]] && args+=(--timestamp)
-    codesign "${args[@]}" "$1"
-    codesign --verify --strict --deep "$1"
-}
-
-# bundle.sh takes CFBundleShortVersionString from the latest git tag. Before the tag exists, stamp VERSION in.
 PLIST="$APP/Contents/Info.plist"
-built_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
-if [[ "$built_version" != "$VERSION" ]]; then
-    echo "Stamping CFBundleShortVersionString $built_version -> $VERSION and re-signing"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$PLIST"
-    sign_app "$APP"
-fi
 app_build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")"
 app_commit="$(/usr/libexec/PlistBuddy -c 'Print :RTGitCommit' "$PLIST" 2>/dev/null || echo unknown)"
 app_archs="$(lipo -archs "$APP/Contents/MacOS/$APP_NAME" 2>/dev/null || echo unknown)"

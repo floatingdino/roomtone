@@ -94,7 +94,7 @@ Local-build notes:
 The entitlements are `com.apple.security.device.audio-input` (microphone under hardened runtime) and, since S04,
 `com.apple.security.cs.disable-library-validation` (needed to load third-party VST3 plug-ins; also on the bundled
 `rtvst3scan` helper, which is signed before the app; see [host.md](host.md#signing)). The app is not
-sandboxed. System Audio Recording has no entitlement; it is a TCC permission granted by the user.
+sandboxed; its widget extension is, with access to one folder ([widgets.md](widgets.md)). System Audio Recording has no entitlement; it is a TCC permission granted by the user.
 
 ### Self-signed releases (no Apple Developer Program)
 

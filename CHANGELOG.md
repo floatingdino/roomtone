@@ -9,6 +9,9 @@ All notable changes to Roomtone are listed here. The format follows
 
 ### Added
 
+- Desktop widgets: **Correction** (correct or bypass, switch profile), **Target** (switch the target curve), **Tonal
+  balance** (average spectrum of recent playback against the target) and **Listening** (time played today and average
+  LUFS). For the last one Roomtone now keeps how long and how loud it played per hour, for 8 days, on your Mac only.
 - Subwoofer step in the calibration wizard: choose a subwoofer output and crossover in Setup, and after the fit one
   more sweep measures the sub on its own and sets its level, delay, polarity and EQ against the corrected main
   speakers. Delay and polarity need a loopback cable; without one only the level and EQ are set.

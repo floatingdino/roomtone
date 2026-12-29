@@ -1,5 +1,6 @@
 import Foundation
 import RTProfile
+import RTWidgets
 
 /// Where the app keeps its files. Everything lives under one support directory so tests (and safe
 /// mode) can point the whole app at a scratch folder.
@@ -8,6 +9,7 @@ import RTProfile
 /// - `Profiles/`, `assignments.json` — the `ProfileStore`;
 /// - `Targets/` — imported / custom target curves (`TargetCurve` JSON, one per file);
 /// - `MicCalibrations/` — copies of imported microphone calibration files;
+/// - `Widget/` — what the desktop widgets show, incl. the listening log (`WidgetStore`);
 /// - `app-settings.json` — `AppSettings`.
 public struct AppPaths: Sendable, Equatable {
     /// Root support directory (also the `ProfileStore` directory).
@@ -22,6 +24,7 @@ public struct AppPaths: Sendable, Equatable {
 
     public var targets: URL { support.appendingPathComponent("Targets", isDirectory: true) }
     public var micCalibrations: URL { support.appendingPathComponent("MicCalibrations", isDirectory: true) }
+    public var widgets: URL { support.appendingPathComponent(WidgetStore.folderName, isDirectory: true) }
     public var settingsFile: URL { support.appendingPathComponent("app-settings.json") }
 
     /// Production paths: `~/Library/Application Support/Roomtone/` (the `ProfileStore` default) and

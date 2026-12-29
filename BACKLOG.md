@@ -47,6 +47,7 @@ Status values: `todo` · `doing` · `review` · `done` · `blocked(<why>)`.
 | `RTHost` | (stretch) AU chain host, input→output passthrough, sidetone |
 | `rtcal` | CLI over all of the above |
 | `RoomtoneApp` | Menu-bar SwiftUI app |
+| `RTWidgets`, `RoomtoneWidgets` | Desktop widgets: contents and data shared with the app; the extension |
 
 ## Tasks
 
@@ -241,6 +242,13 @@ Opt-in only, per profile; the default path stays bit-identical. Competitors: aut
 | T83 | review (model and CLI tests pass; the wizard switch has not been clicked in the running app or rendered offscreen; a fitted correction saved through the wizard is covered only at the fit function, the test audio fake has no all-pass) | T82 | `Sources/rtcal`, fit step in `Sources/RTAppKit`, `docs/user-guide.md`, `docs/cli.md`, `CHANGELOG.md` | Surfaces for T82: `rtcal fit --phase` (positions from an `average`'s inputs; `phase` object in JSON; `profile show` line) and one switch in the wizard's fit step, each showing the added latency or the refusal reason; Options → Audio shows the running phase latency or why it is off; auditioning a profile edit keeps its phase correction. Not built: a switch to turn an existing profile's correction off without refitting (one control was asked for). |
 | T84 | rejected (docs/phase-correction.md) | T43 | — | Sub-sample L/R delay. The whole-sample delay is within 10.4 µs at 48 kHz; mic placement is ≈ 3× worse, so it cannot be verified and would cost the bit-exact delay path. |
 | T85 | rejected (docs/phase-correction.md; docs/discovery.md §b) | — | — | Linear-/mixed-phase FIR correction in the engine. Latency (40 ms and up), pre-ringing on room modes, position-specific phase above the transition. FIR WAV export stays. |
+
+### Wave 10 — desktop widgets (user asked to build, 2026-12-29; design in docs/widgets.md)
+
+| ID | Status | Deps | Owns | Task |
+|---|---|---|---|---|
+| W1 | review (unit tests, offscreen renders, extension registers with macOS; never placed on a desktop) | T28,T36,T56,T75 | new `Sources/RTWidgets`, `Sources/RoomtoneWidgets`, `WidgetPublisher.swift`, `scripts/bundle.sh`, `docs/widgets.md` | Widget extension: Correction (bypass, profiles), Target, Tonal balance, Listening (LUFS and time per hour, 8 days kept). |
+| W2 | todo | W1 | `Sources/RTWidgets`, `Sources/RoomtoneWidgets` | (S) Control Center control for correction on/off (`ControlWidget`, macOS 26). |
 
 ### Stretch — host + sidetone
 

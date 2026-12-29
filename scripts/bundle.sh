@@ -2,6 +2,7 @@
 # Builds dist/Roomtone.app from the SwiftPM executable `RoomtoneApp`.
 #
 #   scripts/bundle.sh [--release] [--sign <identity>] [--scratch-path <dir>] [--no-build] [--output <dir>]
+#                     [--version <v>]
 #
 # - --output <dir> writes <dir>/Roomtone.app (and its entitlements file) instead of dist/.
 # - Default signing is ad-hoc (`codesign -s -`). Pass --sign "<identity>" to use a real identity
@@ -18,8 +19,11 @@
 # - App icon (T63): Resources/AppIcon.icns (made by scripts/make-icon.swift) → Contents/Resources, CFBundleIconFile.
 # - Uninstallers (T62): scripts/uninstall.sh → Contents/Resources/uninstall.sh and Driver/uninstall.sh →
 #   Contents/Resources/uninstall-driver.sh (each only if present), for a terminal uninstall from the app bundle.
+# - Widgets (W1): the executable `RoomtoneWidgets` becomes Contents/PlugIns/RoomtoneWidgets.appex, with its own
+#   Info.plist, App Intents metadata (the widgets' buttons need it) and entitlements: sandboxed, which macOS requires
+#   of widgets, plus access to the one folder it shares with the app (Sources/RTWidgets/WidgetStore.swift).
 # - Check the result with scripts/verify-bundle.sh [--launch].
-# - Version: CFBundleShortVersionString = latest git tag (or 0.1.0), CFBundleVersion = commit count,
+# - Version: CFBundleShortVersionString = --version, else the latest git tag (or 0.1.0), CFBundleVersion = commit count,
 #   plus the short commit hash in RTGitCommit.
 #
 # Installs nothing, needs no sudo, never launches the app.
@@ -31,6 +35,7 @@ IDENTITY="-"
 SCRATCH="$ROOT/.build-bundle"
 BUILD=1
 DIST_OVERRIDE=
+VERSION_OVERRIDE=
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --release) CONFIG=release; shift ;;
@@ -38,7 +43,8 @@ while [[ $# -gt 0 ]]; do
         --scratch-path) SCRATCH="${2:?}"; shift 2 ;;
         --no-build) BUILD=0; shift ;;
         --output) DIST_OVERRIDE="${2:?--output needs a directory}"; shift 2 ;;
-        -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+        --version) VERSION_OVERRIDE="${2:?}"; shift 2 ;;
+        -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 64 ;;
     esac
 done
@@ -61,15 +67,19 @@ if [[ -n "$INTENTS_TOOL" ]]; then
 fi
 if [[ $BUILD == 1 ]]; then
     swift build --package-path "$ROOT" --scratch-path "$SCRATCH" -c "$CONFIG" --product RoomtoneApp ${INTENTS_FLAGS[@]+"${INTENTS_FLAGS[@]}"}
+    swift build --package-path "$ROOT" --scratch-path "$SCRATCH" -c "$CONFIG" --product RoomtoneWidgets ${INTENTS_FLAGS[@]+"${INTENTS_FLAGS[@]}"}
     swift build --package-path "$ROOT" --scratch-path "$SCRATCH" -c "$CONFIG" --product rtvst3scan
 fi
 BIN_DIR="$(swift build --package-path "$ROOT" --scratch-path "$SCRATCH" -c "$CONFIG" --show-bin-path)"
 EXE="$BIN_DIR/RoomtoneApp"
 [[ -x "$EXE" ]] || { echo "missing executable $EXE (build first)" >&2; exit 1; }
+WIDGETS_EXE="$BIN_DIR/RoomtoneWidgets"
+[[ -x "$WIDGETS_EXE" ]] || { echo "missing executable $WIDGETS_EXE (build first)" >&2; exit 1; }
 
 cd "$ROOT"
 TAG="$(git describe --tags --abbrev=0 2>/dev/null || true)"
 SHORT_VERSION="${TAG#v}"; [[ -n "$SHORT_VERSION" ]] || SHORT_VERSION="0.1.0"
+[[ -z "$VERSION_OVERRIDE" ]] || SHORT_VERSION="$VERSION_OVERRIDE"
 BUILD_NUMBER="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 if [[ -n "$(git status --porcelain 2>/dev/null)" ]]; then COMMIT="$COMMIT-dirty"; fi
@@ -77,6 +87,9 @@ if [[ -n "$(git status --porcelain 2>/dev/null)" ]]; then COMMIT="$COMMIT-dirty"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$EXE" "$APP/Contents/MacOS/$APP_NAME"
+APPEX="$APP/Contents/PlugIns/RoomtoneWidgets.appex"
+mkdir -p "$APPEX/Contents/MacOS" "$APPEX/Contents/Resources"
+cp "$WIDGETS_EXE" "$APPEX/Contents/MacOS/RoomtoneWidgets"
 # VST3 scan/probe helper (S04). Without it the app still runs; VST3 effects are then refused with a reason.
 VST3_HELPER="$BIN_DIR/rtvst3scan"
 if [[ -x "$VST3_HELPER" ]]; then
@@ -109,12 +122,15 @@ if [[ -f "$ROOT/Driver/uninstall.sh" ]]; then
     chmod 755 "$APP/Contents/Resources/uninstall-driver.sh"
 fi
 
-# App Intents metadata (T36). Two passes, as Xcode does for a statically linked package: RTAppKit (where the
-# intents live) first, then the app module, which merges RTAppKit's actions via --static-metadata-file-list.
-# Never fatal: a missing tool or missing const values only means the Shortcuts actions won't show up.
+# App Intents metadata (T36). Two passes, as Xcode does for a statically linked package: the library where the
+# intents live first, then the executable's module, which merges the library's actions via --static-metadata-file-list.
+# Never fatal: a missing tool or missing const values only means the Shortcuts actions won't show up (and the
+# widgets' buttons do nothing).
+#   intents_metadata <library module> <executable module> <executable> <bundle id> <Resources dir> <an intent to expect>
 intents_metadata() {
+    local kit="$1" main="$2" exe="$3" bundle_id="$4" resources="$5" expected="$6"
     [[ -n "$INTENTS_TOOL" ]] || { echo "warning: appintentsmetadataprocessor not found (needs Xcode); Shortcuts actions will not appear" >&2; return 0; }
-    local work="$SCRATCH/appintents-$CONFIG" sdk xcv arch triple toolchain
+    local work="$SCRATCH/appintents-$CONFIG-$main" sdk xcv arch triple toolchain
     sdk="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null)" || return 1
     xcv="$(xcodebuild -version 2>/dev/null | awk '/Build version/ {print $3}')"
     [[ -n "$xcv" ]] || return 1
@@ -122,28 +138,32 @@ intents_metadata() {
     arch="$(uname -m)"; triple="$arch-apple-macos14.4"
     rm -rf "$work"; mkdir -p "$work/kit" "$work/app"
     local mod
-    for mod in RTAppKit RoomtoneApp; do
+    for mod in "$kit" "$main"; do
         find "$ROOT/Sources/$mod" -name '*.swift' | sort > "$work/$mod.sources"
         find "$BIN_DIR/$mod.build" -name '*.swiftconstvalues' 2>/dev/null | sort > "$work/$mod.constvals"
         [[ -s "$work/$mod.constvals" ]] || { echo "warning: no .swiftconstvalues for $mod (built without them? rebuild without --no-build)" >&2; return 1; }
     done
     local common=(--toolchain-dir "$toolchain" --sdk-root "$sdk" --xcode-version "$xcv" --platform-family macOS
-                  --deployment-target 14.4 --bundle-identifier "$BUNDLE_ID" --target-triple "$triple" --binary-file "$EXE"
+                  --deployment-target 14.4 --bundle-identifier "$bundle_id" --target-triple "$triple" --binary-file "$exe"
                   --compile-time-extraction --deployment-aware-processing --no-app-shortcuts-localization --force)
-    "$INTENTS_TOOL" --output "$work/kit" --module-name RTAppKit --source-file-list "$work/RTAppKit.sources" \
-        --swift-const-vals-list "$work/RTAppKit.constvals" "${common[@]}" >"$work/kit.log" 2>&1 || { cat "$work/kit.log" >&2; return 1; }
+    "$INTENTS_TOOL" --output "$work/kit" --module-name "$kit" --source-file-list "$work/$kit.sources" \
+        --swift-const-vals-list "$work/$kit.constvals" "${common[@]}" >"$work/kit.log" 2>&1 || { cat "$work/kit.log" >&2; return 1; }
     [[ -f "$work/kit/Metadata.appintents/extract.actionsdata" ]] || { cat "$work/kit.log" >&2; return 1; }
     echo "$work/kit/Metadata.appintents/extract.actionsdata" > "$work/static.list"
-    "$INTENTS_TOOL" --output "$APP/Contents/Resources" --module-name RoomtoneApp --source-file-list "$work/RoomtoneApp.sources" \
-        --swift-const-vals-list "$work/RoomtoneApp.constvals" --static-metadata-file-list "$work/static.list" \
+    "$INTENTS_TOOL" --output "$resources" --module-name "$main" --source-file-list "$work/$main.sources" \
+        --swift-const-vals-list "$work/$main.constvals" --static-metadata-file-list "$work/static.list" \
         "${common[@]}" >"$work/app.log" 2>&1 || { cat "$work/app.log" >&2; return 1; }
-    grep -q '"ToggleCorrectionIntent"' "$APP/Contents/Resources/Metadata.appintents/extract.actionsdata" 2>/dev/null \
+    grep -q "\"$expected\"" "$resources/Metadata.appintents/extract.actionsdata" 2>/dev/null \
         || { cat "$work/app.log" >&2; return 1; }
-    echo "App Intents metadata: $APP/Contents/Resources/Metadata.appintents"
+    echo "App Intents metadata: $resources/Metadata.appintents"
 }
-if ! intents_metadata; then
+if ! intents_metadata RTAppKit RoomtoneApp "$EXE" "$BUNDLE_ID" "$APP/Contents/Resources" ToggleCorrectionIntent; then
     echo "warning: App Intents metadata step failed; continuing without it (Shortcuts actions will not appear)" >&2
     rm -rf "$APP/Contents/Resources/Metadata.appintents"
+fi
+if ! intents_metadata RTWidgets RoomtoneWidgets "$WIDGETS_EXE" "$BUNDLE_ID.widgets" "$APPEX/Contents/Resources" WidgetSetCorrectionIntent; then
+    echo "warning: App Intents metadata step failed for the widgets; their buttons will not work" >&2
+    rm -rf "$APPEX/Contents/Resources/Metadata.appintents"
 fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST
@@ -176,6 +196,29 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 printf 'APPL????' > "$APP/Contents/PkgInfo"
+cat > "$APPEX/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleDisplayName</key><string>$APP_NAME</string>
+    <key>CFBundleExecutable</key><string>RoomtoneWidgets</string>
+    <key>CFBundleIdentifier</key><string>$BUNDLE_ID.widgets</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleName</key><string>RoomtoneWidgets</string>
+    <key>CFBundlePackageType</key><string>XPC!</string>
+    <key>CFBundleShortVersionString</key><string>$SHORT_VERSION</string>
+    <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
+    <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
+    <key>LSMinimumSystemVersion</key><string>14.4</string>
+    <key>NSExtension</key>
+    <dict>
+        <key>NSExtensionPointIdentifier</key><string>com.apple.widgetkit-extension</string>
+    </dict>
+</dict>
+</plist>
+PLIST
 
 ENTITLEMENTS="$DIST/Roomtone.entitlements"
 cat > "$ENTITLEMENTS" <<ENT
@@ -189,15 +232,29 @@ cat > "$ENTITLEMENTS" <<ENT
 </plist>
 ENT
 
-plutil -lint "$APP/Contents/Info.plist" "$ENTITLEMENTS" >/dev/null
+WIDGETS_ENTITLEMENTS="$DIST/RoomtoneWidgets.entitlements"
+cat > "$WIDGETS_ENTITLEMENTS" <<ENT
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.app-sandbox</key><true/>
+    <key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
+    <array><string>/Library/Application Support/Roomtone/Widget/</string></array>
+</dict>
+</plist>
+ENT
 
-SIGN_ARGS=(--force --options runtime --entitlements "$ENTITLEMENTS" --sign "$IDENTITY")
+plutil -lint "$APP/Contents/Info.plist" "$APPEX/Contents/Info.plist" "$ENTITLEMENTS" "$WIDGETS_ENTITLEMENTS" >/dev/null
+
+SIGN_ARGS=(--force --options runtime --sign "$IDENTITY")
 if [[ "$IDENTITY" != "-" ]]; then SIGN_ARGS+=(--timestamp); fi
 # The resource bundle holds no code; it is sealed as part of the app's resources. Nested code first.
 if [[ -f "$APP/Contents/MacOS/rtvst3scan" ]]; then
-    codesign "${SIGN_ARGS[@]}" --identifier "$BUNDLE_ID.rtvst3scan" "$APP/Contents/MacOS/rtvst3scan"
+    codesign "${SIGN_ARGS[@]}" --entitlements "$ENTITLEMENTS" --identifier "$BUNDLE_ID.rtvst3scan" "$APP/Contents/MacOS/rtvst3scan"
 fi
-codesign "${SIGN_ARGS[@]}" "$APP"
+codesign "${SIGN_ARGS[@]}" --entitlements "$WIDGETS_ENTITLEMENTS" "$APPEX"
+codesign "${SIGN_ARGS[@]}" --entitlements "$ENTITLEMENTS" "$APP"
 codesign --verify --strict --deep --verbose=2 "$APP"
 
 echo "Built $APP ($CONFIG, version $SHORT_VERSION ($BUILD_NUMBER), $COMMIT, signed: $([[ $IDENTITY == "-" ]] && echo ad-hoc || echo "$IDENTITY"))"

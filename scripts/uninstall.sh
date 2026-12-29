@@ -13,7 +13,7 @@
 #      restarts Core Audio — all sound stops for a few seconds)
 #   2. moves Roomtone's files to your Trash (never deletes them):
 #        ~/Library/Application Support/Roomtone   (with --keep-data only app-settings.json,
-#                                                      input-strips.json and AutoEqCache)
+#                                                      input-strips.json, Widget and AutoEqCache)
 #        ~/Library/Caches/Roomtone
 #        ~/Library/Preferences/com.roomtone.app.plist
 #        ~/Library/Saved Application State/com.roomtone.app.savedState
@@ -46,7 +46,7 @@ stamp="$(date +%Y%m%d-%H%M%S)"
 # The items to move to the Trash, in order.
 items=()
 if [ "$keep_data" -eq 1 ]; then
-    for f in app-settings.json input-strips.json AutoEqCache; do
+    for f in app-settings.json input-strips.json Widget AutoEqCache; do
         [ -e "$support/$f" ] && items+=("$support/$f")
     done
 else

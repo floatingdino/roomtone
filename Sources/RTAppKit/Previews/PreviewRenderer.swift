@@ -36,6 +36,13 @@ public enum PreviewRenderer {
             catch { problems.append("\(name): \(error)") }
         }
 
+        // `RT_PREVIEW_ONLY=widgets`: just the desktop widgets.
+        if ProcessInfo.processInfo.environment["RT_PREVIEW_ONLY"] == "widgets" {
+            WidgetPreviews.render(save: { save($0, $1, size: $2, dark: $3) })
+            app.shutdown()
+            return Output(files: files, problems: problems)
+        }
+
         // `RT_PREVIEW_ONLY=plots`: just the plot, spectrum and meter previews (T56 design iteration).
         if ProcessInfo.processInfo.environment["RT_PREVIEW_ONLY"] == "plots" {
             for p in PlotPreviews.views() + PlotPreviews.liveOverlayViews() { save(p.name, p.view, size: PlotPreviews.size(for: p.name), dark: p.dark) }
@@ -90,6 +97,7 @@ public enum PreviewRenderer {
         let setupProblems = SetupAssistantPreviews.render(app: app, save: { save($0, $1, size: $2, dark: $3) })
         problems += setupProblems
         problems += CoveragePreviews.render(save: { save($0, $1, size: $2, dark: $3) })   // T42
+        WidgetPreviews.render(save: { save($0, $1, size: $2, dark: $3) })   // W1
         problems += MenuBarIconPreviews.render(save: { save($0, $1, size: $2, dark: $3) })   // T60
         problems += await MeasureStepPreviews.render(root: scratch, save: { save($0, $1, size: $2, dark: $3) })   // T34
         problems += await SubwooferHardwarePreviews.render(root: scratch, save: { save($0, $1, size: $2, dark: $3) })   // SB11

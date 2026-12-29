@@ -889,6 +889,25 @@ unverified.
 
 ---
 
+## Desktop widgets
+
+Right-click the desktop → **Edit Widgets…** and search for Roomtone. Open Roomtone once first, so macOS finds them.
+
+- **Correction**: shows whether you hear the corrected sound. *Bypass* / *Correct* switches; the medium size also lists
+  your profiles for the current output.
+- **Target**: switches the target of the current profile. A circular arrow marks a target that is worked out from the
+  stored measurement first, which takes a moment.
+- **Tonal balance**: the average spectrum of what you played in about the last ten minutes, against your target. It
+  updates about every 15 minutes, or when you click the arrow. macOS doesn't allow moving widgets; for the live
+  spectrum use the menu or Options → Profiles.
+- **Listening**: how long you listened today, the average loudness in LUFS, and how that compares with the last seven
+  days. This is the level of the digital signal. Roomtone can't know how loud it is at your ears, because that depends
+  on your volume knob.
+
+The widgets need Roomtone to be running. The listening history covers 8 days and stays on your Mac.
+
+---
+
 ## Keyboard shortcuts and the Shortcuts app
 
 **Keyboard shortcuts** work in any app: Options → Settings → **Keyboard shortcuts**. There are four: **Correction
