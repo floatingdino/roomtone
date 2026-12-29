@@ -85,18 +85,28 @@ public final class PlayRecordSession: Sendable {
         try run(signal: [signal])
     }
 
-    /// Async wrapper that runs the blocking I/O off the caller's executor.
+    /// Async wrapper that runs the blocking I/O off the caller's executor. Cancelling the calling task stops the
+    /// output within a few milliseconds and throws `CancellationError`; the partial recording is discarded.
     public func runAsync(signal: [[Float]]) async throws -> PlayRecordResult {
         let s = self
-        return try await withCheckedThrowingContinuation { cont in
-            DispatchQueue.global(qos: .userInitiated).async {
-                cont.resume(with: Result { try s.run(signal: signal) })
+        let stop = StopFlag()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    cont.resume(with: Result { try s.run(signal: signal, stop: stop) })
+                }
             }
+        } onCancel: {
+            stop.set()
         }
     }
 
     /// Play `signal` (one row per output channel, or one row broadcast) and record. Blocks until done.
     public func run(signal: [[Float]]) throws -> PlayRecordResult {
+        try run(signal: signal, stop: StopFlag())
+    }
+
+    private func run(signal: [[Float]], stop: StopFlag) throws -> PlayRecordResult {
         let cfg = configuration
         // ---- Validate
         guard cfg.maxOutputGainDB.isFinite, cfg.maxOutputGainDB <= 0 else {
@@ -189,11 +199,13 @@ public final class PlayRecordSession: Sendable {
         guard let procID else { throw RTAudioError.coreAudio(status: -1, operation: "AudioDeviceCreateIOProcIDWithBlock") }
         defer { AudioDeviceDestroyIOProcID(ioDevice, procID) }
 
+        if stop.isSet { throw CancellationError() }
         try check(AudioDeviceStart(ioDevice, procID), "AudioDeviceStart")
         let expected = Double(warmup + recordLength) / sr
         let deadline = Date().addingTimeInterval(expected + cfg.timeoutSlackSeconds)
-        while !state.isDone && Date() < deadline { usleep(5_000) }
+        while !state.isDone && !stop.isSet && Date() < deadline { usleep(5_000) }
         AudioDeviceStop(ioDevice, procID)
+        if stop.isSet { throw CancellationError() }
         guard state.isDone else {
             throw RTAudioError.timeout("I/O on device \(ioDevice) produced \(state.recordedFrames)/\(recordLength) frames; "
                                        + "cycles=\(state.cycles)")
@@ -258,6 +270,14 @@ public struct PlayRecordResult: Sendable {
         self.discontinuityCount = discontinuityCount
         self.ioCycles = ioCycles
     }
+}
+
+/// Set from a task's cancellation handler, polled by the thread waiting for the I/O to finish (never the IO thread).
+private final class StopFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.withLock { value } }
+    func set() { lock.withLock { value = true } }
 }
 
 // MARK: - Realtime state

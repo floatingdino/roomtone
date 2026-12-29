@@ -119,6 +119,9 @@ extension MeasurementWizardModel {
             error = nil
             hardwareProblem = hardwareRefusal(m, what: what)
             return hardwareProblem == nil ? m : nil
+        } catch is CancellationError {
+            error = nil
+            return nil
         } catch {
             self.error = ErrorMapper.map(error, context: "Subwoofer setup")
             return nil

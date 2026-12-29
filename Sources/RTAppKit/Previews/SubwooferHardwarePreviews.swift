@@ -18,7 +18,12 @@ final class PreviewSharedSubRunner: MeasurementAudioRunning, @unchecked Sendable
     private var _state = State()
     var state: State { get { lock.withLock { _state } } set { lock.withLock { _state = newValue } } }
 
+    /// While true a sweep keeps "playing", to render the wizard mid-run.
+    private var _hold = false
+    var hold: Bool { get { lock.withLock { _hold } } set { lock.withLock { _hold = newValue } } }
+
     func playRecord(_ r: PlayRecordRequest, signal: [Float]) async throws -> RecordedTake {
+        while hold { try await Task.sleep(nanoseconds: 10_000_000) }
         let s = state
         let ceiling = Float(pow(10, r.maxOutputGainDB / 20))
         let peak = signal.reduce(Float(0)) { max($0, abs($1)) }
@@ -80,7 +85,13 @@ enum SubwooferHardwarePreviews {
         w.goTo(.subwooferSetup)
         save("wizard-subhw-3-start", AnyView(WizardView(wizard: w)), CGSize(width: 700, height: 760), false)
         room.state = .init(mainsOn: true, subOn: false)
-        await w.measureHardwareMains()
+        room.hold = true
+        let running = Task { await w.measureHardwareMains() }
+        for _ in 0..<200 where !w.canAbandonSweep { try? await Task.sleep(nanoseconds: 10_000_000) }
+        if !w.canAbandonSweep { problems.append("wizard sub setup: a running sweep offers no Stop sweep button") }
+        save("wizard-subhw-3-running", AnyView(WizardView(wizard: w)), CGSize(width: 700, height: 760), false)
+        room.hold = false
+        await running.value
         room.state = .init(mainsOn: false, subOn: true)
         await w.measureHardwareSubwoofer()
         guard let advice = w.hardwareAdvice else { return ["wizard sub setup: no advice (\(w.hardwareProblem ?? w.error?.message ?? "?"))"] }

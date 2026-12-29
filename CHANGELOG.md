@@ -16,6 +16,8 @@ All notable changes to Roomtone are listed here. The format follows
   the speakers alone and the subwoofer alone give advice for the subwoofer's own low-pass, volume and phase switch, and
   a check sweep reads back where the controls are, shows the current crossover and subwoofer curve next to the advised
   ones and says what to turn. The phase switch needs a loopback cable.
+- **Stop sweep** (or Esc) wherever a sweep plays, in the calibration wizard and the microphone calibration: silences it
+  at once and discards that run. Earlier measurements are kept.
 
 ### Changed
 
