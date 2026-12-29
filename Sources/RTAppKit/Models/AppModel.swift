@@ -89,6 +89,8 @@ public final class AppModel {
     @ObservationIgnored public private(set) lazy var inputFX = InputFXModel(app: self)
     /// Global keyboard shortcuts (T36). Set by the app delegate (with the Carbon registrar); nil in tests/previews.
     @ObservationIgnored public var hotkeys: HotkeyModel?
+    /// Keeps the desktop widgets up to date (W1). Set by the app delegate; nil in tests, previews and safe mode.
+    @ObservationIgnored var widgets: WidgetPublisher?
     @ObservationIgnored private var effectsTask: Task<Void, Never>?
     @ObservationIgnored private var effectsGeneration = 0
 
@@ -165,6 +167,7 @@ public final class AppModel {
     /// Stops the engine synchronously (normal playback resumes) and cancels subscriptions.
     /// Called from `applicationWillTerminate` and the SIGTERM/SIGINT handler.
     public func shutdown() {
+        widgets?.stop()
         // T68: "Hear yourself" is an input route now; the inputs stop below without changing their settings.
         processedMic.shutdown()
         environment.host.inputFX.stopAll()

@@ -70,7 +70,7 @@ final class T62UninstallTests: XCTestCase {
         m.refresh()
         let inv = try! XCTUnwrap(m.inventory)
         XCTAssertTrue(inv.driverInstalled)
-        XCTAssertEqual(inv.settings.map { $0.url.lastPathComponent }, ["app-settings.json", "input-strips.json"])
+        XCTAssertEqual(inv.settings.map { $0.url.lastPathComponent }, ["app-settings.json", "input-strips.json", "Widget"])
         XCTAssertEqual(inv.caches.map { UninstallStep.shortName($0.url) }, ["Caches/Roomtone"], "AutoEq cache is inside Caches/Roomtone, listed once")
         XCTAssertEqual(inv.profiles.map { $0.url.lastPathComponent }, ["Profiles", "assignments.json", "MicCalibrations"])
         XCTAssertEqual(inv.measurements.map { $0.url.lastPathComponent }, ["History"])
@@ -142,7 +142,7 @@ final class T62UninstallTests: XCTestCase {
         XCTAssertEqual(steps[4], .unregisterLoginItem)
         XCTAssertEqual(steps.last, .trashSupportFolder(s.locations.support))
         let trashGroups = steps.compactMap { if case .trash(_, let g) = $0 { g } else { nil } }
-        XCTAssertEqual(trashGroups, [.settings, .settings, .caches, .profiles, .profiles, .profiles, .profiles, .measurements])
+        XCTAssertEqual(trashGroups, [.settings, .settings, .settings, .caches, .profiles, .profiles, .profiles, .profiles, .measurements])
         XCTAssertTrue(steps.contains(.resetPreferences(domain: "com.roomtone.app")))
     }
 
@@ -184,7 +184,7 @@ final class T62UninstallTests: XCTestCase {
         m.refresh()
         await m.run()
         XCTAssertEqual(s.calls, ["stop", "input:usb", "driver",
-                                 "trash:Roomtone/app-settings.json", "trash:Roomtone/input-strips.json",
+                                 "trash:Roomtone/app-settings.json", "trash:Roomtone/input-strips.json", "trash:Roomtone/Widget",
                                  "trash:Caches/Roomtone", "prefs:com.roomtone.app"])
         XCTAssertFalse(s.calls.contains { $0.contains("Profiles") || $0.contains("History") })
         XCTAssertTrue(m.finished)

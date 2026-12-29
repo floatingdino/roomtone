@@ -40,8 +40,13 @@ let package = Package(
         .target(name: "RTHost", dependencies: ["RTCore", "RTAudio", "RTEngine", "RTProfile", "RTVST3Shim"]),
         // Fixtures/ holds the C++ source of a test VST3 plug-in that the tests compile into a .vst3 bundle themselves.
         .testTarget(name: "RTHostTests", dependencies: ["RTHost", "RTEngine", "RTProfile"], exclude: ["Fixtures"]),
-        .target(name: "RTAppKit", dependencies: ["RTCore", "RTMeasure", "RTCurves", "RTAudio", "RTFit", "RTProfile", "RTEngine", "RTHost"]),
-        .testTarget(name: "RTAppKitTests", dependencies: ["RTAppKit", "RTCurves", "RTEngine", "RTFit", "RTHost", "RTMeasure", "RTProfile"]),
+        // W1: widget contents and the files shared with the app; the extension itself is assembled by scripts/bundle.sh.
+        .target(name: "RTWidgets"),
+        .executableTarget(name: "RoomtoneWidgets", dependencies: ["RTWidgets"],
+                          linkerSettings: [.unsafeFlags(["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain", "-Xlinker", "-application_extension"])]),
+        .testTarget(name: "RTWidgetsTests", dependencies: ["RTWidgets"]),
+        .target(name: "RTAppKit", dependencies: ["RTWidgets", "RTCore", "RTMeasure", "RTCurves", "RTAudio", "RTFit", "RTProfile", "RTEngine", "RTHost"]),
+        .testTarget(name: "RTAppKitTests", dependencies: ["RTAppKit", "RTWidgets", "RTCurves", "RTEngine", "RTFit", "RTHost", "RTMeasure", "RTProfile"]),
         .executableTarget(name: "RoomtoneApp", dependencies: ["RTAppKit"]),
         .target(name: "RTSim", dependencies: ["RTCore", "RTMeasure"]),
         .target(name: "RTProfile", dependencies: ["RTCore"]),

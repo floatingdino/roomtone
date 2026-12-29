@@ -72,6 +72,20 @@ done
 [[ -s "$APP/Contents/Resources/Licenses/VST3SDK/LICENSE.txt" ]] || fail "VST 3 SDK licence notice missing from the bundle"
 ok "VST3 helper (rtvst3scan) present, runs, entitled; SDK licence notice bundled"
 
+# W1: the widget extension, with its buttons' metadata, the sandbox macOS requires and the app's version.
+APPEX="$APP/Contents/PlugIns/RoomtoneWidgets.appex"
+[[ -x "$APPEX/Contents/MacOS/RoomtoneWidgets" ]] || fail "missing widget extension $APPEX"
+[[ -f "$APPEX/Contents/Resources/Metadata.appintents/extract.actionsdata" ]] || fail "widgets lack App Intents metadata (their buttons would do nothing)"
+WIDGETS_ENTITLED="$(codesign -d --entitlements - "$APPEX" 2>/dev/null)"
+for e in com.apple.security.app-sandbox "/Library/Application Support/Roomtone/Widget/"; do
+    grep -q "$e" <<<"$WIDGETS_ENTITLED" || fail "widget extension lacks the entitlement $e"
+done
+for key in CFBundleShortVersionString CFBundleVersion; do
+    [[ "$(/usr/libexec/PlistBuddy -c "Print :$key" "$APPEX/Contents/Info.plist")" == "$(/usr/libexec/PlistBuddy -c "Print :$key" "$APP/Contents/Info.plist")" ]] \
+        || fail "widget extension and app differ in $key"
+done
+ok "widget extension: metadata, sandbox, shared folder, version"
+
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/mp-verify.XXXXXX")"
 trap 'rm -rf "$SCRATCH"' EXIT
 OUT="$(RT_APP_SAFE_MODE=1 RT_APP_SUPPORT_DIR="$SCRATCH/support" "$EXE" --list-targets)" || fail "--list-targets exited $?: $OUT"

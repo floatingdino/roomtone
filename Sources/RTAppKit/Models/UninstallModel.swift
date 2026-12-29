@@ -133,7 +133,7 @@ public struct UninstallDefaults: Equatable, Sendable {
 public struct UninstallLocations: Equatable, Sendable {
     /// `~/Library/Application Support/Roomtone` (or `RT_APP_SUPPORT_DIR`).
     public var support: URL
-    /// Settings: `app-settings.json` (incl. hotkeys, processed-mic state), `input-strips.json`.
+    /// Settings: `app-settings.json` (incl. hotkeys, processed-mic state), `input-strips.json`, `Widget/`.
     public var settings: [URL]
     /// Caches: `~/Library/Caches/Roomtone` (AutoEq, plug-in catalogue), or the AutoEq cache inside `support`.
     public var caches: [URL]
@@ -160,7 +160,7 @@ public struct UninstallLocations: Equatable, Sendable {
         let prefsFile = bundleID.flatMap { id in preferencesDirectory?.appendingPathComponent("\(id).plist") }
         return UninstallLocations(
             support: s,
-            settings: [paths.settingsFile, paths.inputStripsFile],
+            settings: [paths.settingsFile, paths.inputStripsFile, paths.widgets],
             caches: caches,
             profiles: [s.appendingPathComponent("Profiles", isDirectory: true), s.appendingPathComponent("assignments.json"),
                        paths.targets, paths.micCalibrations],

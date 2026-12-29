@@ -1,4 +1,5 @@
 import AppKit
+import RTWidgets
 import SwiftUI
 
 /// All scenes of the app: the menu-bar extra (window style) and the Measure / Headphones / Options windows.
@@ -145,6 +146,20 @@ public final class AppLifecycleDelegate: NSObject, NSApplicationDelegate {
         Task {
             await model.launch()
             IntentAppBridge.markReady()
+            startWidgets()
+        }
+    }
+
+    /// The widgets read the standard support folder, so a run on scratch data or in safe mode must not feed them.
+    private func startWidgets() {
+        let store = WidgetStore.shared
+        guard !model.safeMode, model.environment.paths.widgets.standardizedFileURL == store.directory.standardizedFileURL else { return }
+        let publisher = WidgetPublisher(app: model, store: store, center: LiveWidgetCenter())
+        do {
+            try publisher.start()
+            model.widgets = publisher
+        } catch {
+            FileHandle.standardError.write(Data("Roomtone: widgets unavailable: \(error)\n".utf8))
         }
     }
 

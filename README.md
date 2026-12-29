@@ -126,7 +126,7 @@ Environment switches. Each one is opt-in; leave it unset unless you mean it:
 | What | Where | Removed by |
 |---|---|---|
 | **Audio driver** (only if you installed it with `Driver/install.sh`): adds the "Roomtone Mic" and "Roomtone Output" devices plus two hidden helper devices | `/Library/Audio/Plug-Ins/HAL/RoomtoneDevice.driver` (system-wide, needs an administrator password to remove) | in-app uninstall, `scripts/uninstall.sh`, `Driver/uninstall.sh` |
-| Settings | `~/Library/Application Support/Roomtone/app-settings.json` (incl. hotkeys and the remembered default input), `input-strips.json` | in-app uninstall, `scripts/uninstall.sh` |
+| Settings | `~/Library/Application Support/Roomtone/app-settings.json` (incl. hotkeys and the remembered default input), `input-strips.json`, `Widget/` (what the desktop widgets show, incl. 8 days of hourly playback time and loudness) | in-app uninstall, `scripts/uninstall.sh` |
 | Caches | `~/Library/Caches/Roomtone/` (AutoEq catalogue, plug-in list) | in-app uninstall, `scripts/uninstall.sh` |
 | Preferences | `~/Library/Preferences/com.roomtone.app.plist` (window positions) | in-app uninstall, `scripts/uninstall.sh` |
 | **Your calibration work** | `~/Library/Application Support/Roomtone/`: `Profiles/`, `assignments.json`, `History/` (measurements), `Targets/`, `MicCalibrations/` | only if you ask: in-app checkbox (off by default), `scripts/uninstall.sh` without `--keep-data` |
