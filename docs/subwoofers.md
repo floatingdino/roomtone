@@ -135,9 +135,10 @@ as a Butterworth 12 dB/oct or Linkwitz–Riley 24 dB/oct filter applied to the m
 three settings, the predicted deviation against the deviation as measured (low-pass open, volume unchanged), and a plot.
 
 The third sweep is read back by `identify`: the same search, fitted to the measured sum (magnitude only, since the mic
-has not moved), gives where the knobs actually are. Dial markings on subwoofers are rough, so the step says which way to
-turn each control and by about how much until the reading is within 1.5 dB and 15 % (at least 10 Hz) of the advice. If
-no setting explains the sweep to within 3 dB RMS, it says the three sweeps don't belong together instead.
+has not moved), gives where the knobs actually are. Dial markings on subwoofers are rough, so the step says which way
+to turn each control and by about how much (and shows the current low-pass and subwoofer curve beside the advised ones)
+until the reading is within 1.5 dB and 15 % (at least 10 Hz) of the advice. If no setting explains the sweep to within
+3 dB RMS, it says the three sweeps don't belong together instead.
 
 The usual measurement, fit, save and verify follow with everything switched on, so the correction and the verification
 are of the whole system. The advice and the last check are written to the profile's notes.

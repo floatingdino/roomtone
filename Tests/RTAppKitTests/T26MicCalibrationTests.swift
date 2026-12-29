@@ -335,6 +335,39 @@ final class T26MicCalibrationTests: XCTestCase {
         XCTAssertEqual(m.levelRefusal, .wizard(.levelNotChecked))
     }
 
+    /// "Stop sweep" during the level check and on the second of two sweeps: silent at once, nothing kept, no error.
+    func testAbandoningASweepRun() async throws {
+        let h = try Harness(); defer { h.cleanup() }
+        let (_, m) = await makeModel(h, method: .loopback)
+        m.goTo(.level)
+        loud(m)
+        func abandon(afterCalls n: Int, _ run: @escaping @MainActor () async -> Void) async {
+            let from = h.audio.callCount, start = Date()
+            h.audio.hangFrom = from + n - 1
+            let t = Task { await run() }
+            while h.audio.callCount < from + n, Date().timeIntervalSince(start) < 20 { try? await Task.sleep(nanoseconds: 5_000_000) }
+            XCTAssertTrue(m.busy && m.canAbandonSweep)
+            let stopped = Date()
+            m.abandonSweep()
+            await t.value
+            XCTAssertLessThan(Date().timeIntervalSince(stopped), 2)
+            XCTAssertEqual(h.audio.callCount, from + n, "no further sweep")
+            XCTAssertFalse(m.busy || m.canAbandonSweep)
+            XCTAssertNil(m.error?.message)
+            h.audio.hangFrom = .max
+        }
+        await abandon(afterCalls: 1) { await m.playLevelCheck() }
+        XCTAssertTrue(m.readings.isEmpty)
+        await m.playLevelCheck()
+        XCTAssertNil(m.levelRefusal)
+        await abandon(afterCalls: 2) { await m.measureNext() }
+        XCTAssertTrue(m.dutTakes.isEmpty)
+        XCTAssertNil(m.result)
+        await m.measureNext()
+        XCTAssertEqual(m.dutTakes.count, 2)
+        XCTAssertNotNil(m.result)
+    }
+
     func testUnusableMeasurementIsRefusedAndNothingDerived() async throws {
         let h = try Harness(audio: .noiseOnly(dBFS: -50)); defer { h.cleanup() }
         let (_, m) = await makeModel(h, method: .loopback)

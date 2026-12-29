@@ -106,6 +106,9 @@ public final class MicTransferCalibrationModel {
 
     public private(set) var step: Step = .method
     public private(set) var busy = false
+    @ObservationIgnored private let sweepRun = SweepRun()
+    /// A sweep run is playing or being analysed and can be stopped (`abandonSweep`).
+    public var canAbandonSweep: Bool { sweepRun.canAbandon }
     public private(set) var progress: Double = 0
     public private(set) var statusText: String?
     public var error: UserFacingError?
@@ -492,16 +495,18 @@ public final class MicTransferCalibrationModel {
             if method == .substitution, substitutionStage == .swap { throw MicCalibrationRefusal.swapNotConfirmed }
             let (req, o) = try makeRequest(tail: 0.3)
             try await ensureMicrophone()
-            busy = true; statusText = "Playing test signal at \(Fmt.dbfs(levelDBFS))…"
-            defer { busy = false; statusText = nil }
+            beginSweepRun(); statusText = "Playing test signal at \(Fmt.dbfs(levelDBFS))…"
+            defer { endSweepRun() }
             let signal = WizardAnalysis.levelCheckSignal(sampleRate: o.sampleRate, levelDBFS: levelDBFS)
-            let take = try await audio.playRecord(req, signal: signal)
+            let take = try await sweepRun.play(audio, req, signal: signal)
             guard take.recording.count >= req.inputChannels.count else { throw MeasurementError.emptyInput }
             readings = req.inputChannels.enumerated().map { k, c in
                 ChannelReading(label: channelLabel(k), channel: c,
                                reading: LevelReading.evaluate(recording: take.recording[k], levelDBFS: levelDBFS))
             }
             if step < .level { step = .level }
+            error = nil
+        } catch is CancellationError {
             error = nil
         } catch {
             self.error = ErrorMapper.map(error, context: "Level check")
@@ -554,15 +559,15 @@ public final class MicTransferCalibrationModel {
             let sweep = LogSweep(config: WizardAnalysis.sweepConfig(sampleRate: o.sampleRate, levelDBFS: levelDBFS,
                                                                     duration: sweepDuration, repeats: sweepRepeats))
             if step < .measure { step = .measure }
-            busy = true
-            defer { busy = false; statusText = nil; progress = 0 }
+            beginSweepRun()
+            defer { endSweepRun() }
             let channels = req.inputChannels.count
             var perChannel = [[PositionMeasurement]](repeating: [], count: channels)
             for k in 0..<takes {
                 statusText = "\(nextMeasurementTitle.replacingOccurrences(of: "Measure", with: "Measuring"))" + (takes > 1 ? " — sweep \(k + 1) of \(takes)…" : "…")
                 let ticker = startProgress(seconds: Double(sweep.playback.count) / o.sampleRate + req.tailSeconds)
                 defer { ticker.cancel() }
-                let take = try await audio.playRecord(req, signal: sweep.playback)
+                let take = try await sweepRun.play(audio, req, signal: sweep.playback)
                 guard take.recording.count >= channels else { throw MeasurementError.emptyInput }
                 let analysed = try await Task.detached(priority: .userInitiated) {
                     try (0..<channels).map { c in
@@ -574,6 +579,7 @@ public final class MicTransferCalibrationModel {
                 }.value
                 for c in 0..<channels { perChannel[c].append(analysed[c]) }
             }
+            try sweepRun.checkNotAbandoned()
             // Refuse unusable takes (clipped, sweep not found, too little above the noise) before deriving anything.
             for (c, ms) in perChannel.enumerated() {
                 for m in ms {
@@ -603,9 +609,29 @@ public final class MicTransferCalibrationModel {
             }
             error = nil
             deriveIfComplete()
+        } catch is CancellationError {
+            error = nil
         } catch {
             self.error = ErrorMapper.map(error, context: "Measurement")
         }
+    }
+
+    /// Explicit user action: silence the running sweep at once and drop every sweep of this run. Whatever was
+    /// measured before stays (substitution: a stopped new-mic run keeps the reference mic's measurement).
+    public func abandonSweep() {
+        guard canAbandonSweep else { return }
+        statusText = "Stopping…"
+        sweepRun.abandon()
+    }
+
+    private func beginSweepRun() {
+        busy = true
+        sweepRun.begin()
+    }
+
+    private func endSweepRun() {
+        sweepRun.end()
+        busy = false; statusText = nil; progress = 0
     }
 
     /// Substitution: the reference is measured and the new mic is in place. Moves to the new mic's level check

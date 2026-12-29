@@ -57,6 +57,9 @@ public final class MeasurementWizardModel {
 
     public private(set) var step: Step = .setup
     public private(set) var busy = false
+    @ObservationIgnored private let sweepRun = SweepRun()
+    /// A sweep run is playing or being analysed and can be stopped (`abandonSweep`).
+    public var canAbandonSweep: Bool { sweepRun.canAbandon }
     public private(set) var progress: Double = 0
     public private(set) var statusText: String?
     public var error: UserFacingError?
@@ -562,13 +565,15 @@ public final class MeasurementWizardModel {
         do {
             let (req, o) = try makeRequest(tail: 0.3)
             try await ensureMicrophone()
-            busy = true; statusText = "Playing test signal at \(Fmt.dbfs(levelDBFS))…"
-            defer { busy = false; statusText = nil }
+            beginSweepRun(); statusText = "Playing test signal at \(Fmt.dbfs(levelDBFS))…"
+            defer { endSweepRun() }
             let signal = WizardAnalysis.levelCheckSignal(sampleRate: o.sampleRate, levelDBFS: levelDBFS)
-            let take = try await audio.playRecord(req, signal: signal)
+            let take = try await sweepRun.play(audio, req, signal: signal)
             guard let mic = take.recording.first else { throw MeasurementError.emptyInput }
             lastReading = LevelReading.evaluate(recording: mic, loopback: take.recording.count > 1 ? take.recording[1] : nil,
                                                 levelDBFS: levelDBFS)
+            error = nil
+        } catch is CancellationError {
             error = nil
         } catch {
             self.error = ErrorMapper.map(error, context: "Level check")
@@ -727,8 +732,8 @@ public final class MeasurementWizardModel {
             guard let o = outputDevice else { throw WizardRefusal.noOutputSelected }
             let sweep = LogSweep(config: WizardAnalysis.sweepConfig(sampleRate: o.sampleRate, levelDBFS: levelDBFS,
                                                                     duration: sweepDuration, repeats: sweepRepeats))
-            busy = true
-            defer { busy = false; statusText = nil; progress = 0 }
+            beginSweepRun()
+            defer { endSweepRun() }
             let micCal = effectiveMicCalibration
             var measured: [PositionMeasurement] = []
             for (k, (req, _)) in requests.enumerated() {
@@ -738,11 +743,12 @@ public final class MeasurementWizardModel {
                 let seconds = Double(sweep.playback.count) / o.sampleRate + req.tailSeconds
                 let ticker = startProgress(seconds: seconds)
                 defer { ticker.cancel() }
-                let take = try await audio.playRecord(req, signal: sweep.playback)
+                let take = try await sweepRun.play(audio, req, signal: sweep.playback)
                 measured.append(try await Task.detached(priority: .userInitiated) {
                     try WizardAnalysis.analyze(take: take, sweep: sweep, micCal: micCal)
                 }.value)
             }
+            try sweepRun.checkNotAbandoned()
             // Store only after every pass of this position succeeded, so left and right stay paired.
             let take = PositionTake(spot: spot, left: measured[0], right: isLeftRight && measured.count > 1 ? measured[1] : nil,
                                     sampleRate: o.sampleRate)
@@ -759,6 +765,8 @@ public final class MeasurementWizardModel {
             takesChanged()
             error = nil
             if isCentreOnly && allPositionsDone && outcome != nil { step = .result }
+        } catch is CancellationError {
+            error = nil
         } catch {
             self.error = ErrorMapper.map(error, context: "Measurement")
         }
@@ -1184,6 +1192,8 @@ public final class MeasurementWizardModel {
             savedProfile = nil; verification = nil; rightVerification = nil   // save again to keep the sub
             error = nil
             await refreshSubwoofer()
+        } catch is CancellationError {
+            error = nil
         } catch {
             self.error = ErrorMapper.map(error, context: "Subwoofer measurement")
         }
@@ -1197,16 +1207,38 @@ public final class MeasurementWizardModel {
         stopLiveMeter()
         let sweep = LogSweep(config: WizardAnalysis.sweepConfig(sampleRate: o.sampleRate, levelDBFS: levelDBFS,
                                                                 duration: sweepDuration, repeats: sweepRepeats))
-        busy = true
-        defer { busy = false; statusText = nil; progress = 0 }
+        beginSweepRun()
+        defer { endSweepRun() }
         statusText = status
         let ticker = startProgress(seconds: Double(sweep.playback.count) / o.sampleRate + req.tailSeconds)
         defer { ticker.cancel() }
         let micCal = effectiveMicCalibration
-        let take = try await audio.playRecord(req, signal: sweep.playback)
-        return try await Task.detached(priority: .userInitiated) {
+        let take = try await sweepRun.play(audio, req, signal: sweep.playback)
+        let measured = try await Task.detached(priority: .userInitiated) {
             try WizardAnalysis.analyze(take: take, sweep: sweep, micCal: micCal)
         }.value
+        try sweepRun.checkNotAbandoned()
+        return measured
+    }
+
+    // MARK: Abandoning a sweep run
+
+    /// Explicit user action: silence the running sweep at once and drop the whole run (in left/right mode both
+    /// speakers of it). Earlier measurements stay as they were.
+    public func abandonSweep() {
+        guard canAbandonSweep else { return }
+        statusText = "Stopping…"
+        sweepRun.abandon()
+    }
+
+    private func beginSweepRun() {
+        busy = true
+        sweepRun.begin()
+    }
+
+    private func endSweepRun() {
+        sweepRun.end()
+        busy = false; statusText = nil; progress = 0
     }
 
     // MARK: Verify
@@ -1224,8 +1256,8 @@ public final class MeasurementWizardModel {
             let sweep = LogSweep(config: WizardAnalysis.sweepConfig(sampleRate: dev.sampleRate, levelDBFS: levelDBFS,
                                                                     duration: sweepDuration, repeats: sweepRepeats))
             let fits: [FitResult] = stereoFit.map { [$0.left, $0.right] } ?? [fit]
-            busy = true
-            defer { busy = false; statusText = nil; progress = 0 }
+            beginSweepRun()
+            defer { endSweepRun() }
             let micCal = effectiveMicCalibration
             let tolerance = verificationToleranceDB
             var results: [VerificationOutcome] = []
@@ -1235,7 +1267,7 @@ public final class MeasurementWizardModel {
                 let signal = WizardAnalysis.correctedPlayback(sweep, eq: EQSettings(preampDB: f.preampDB, filters: f.filters))
                 let ticker = startProgress(seconds: Double(signal.count) / dev.sampleRate + req.tailSeconds)
                 defer { ticker.cancel() }
-                let take = try await audio.playRecord(req, signal: signal)
+                let take = try await sweepRun.play(audio, req, signal: signal)
                 let band = f.band, predicted = f.predicted, regions = f.leftAloneRegions
                 results.append(try await Task.detached(priority: .userInitiated) {
                     let m = try WizardAnalysis.analyze(take: take, sweep: sweep, micCal: micCal)
@@ -1244,9 +1276,12 @@ public final class MeasurementWizardModel {
                                                  usableRange: m.quality.usableRange, regions: regions)
                 }.value)
             }
+            try sweepRun.checkNotAbandoned()
             verification = results.first
             rightVerification = isLeftRight && results.count > 1 ? results[1] : nil
             step = .verify
+            error = nil
+        } catch is CancellationError {
             error = nil
         } catch {
             self.error = ErrorMapper.map(error, context: "Verification")

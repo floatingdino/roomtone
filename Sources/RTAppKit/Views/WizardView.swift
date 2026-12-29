@@ -73,6 +73,7 @@ public struct WizardView: View {
                 ProgressView(value: wizard.progress).frame(width: 160)
                 Text(wizard.statusText ?? "").font(.caption).foregroundStyle(.secondary)
             }
+            if wizard.canAbandonSweep { StopSweepButton { wizard.abandonSweep() } }
             Spacer()
             nextButton
         }
@@ -152,6 +153,16 @@ public struct WizardView: View {
         case .verify:
             Button("Verify again") { Task { await wizard.runVerification() } }.disabled(wizard.busy)
         }
+    }
+}
+
+/// Footer button while a sweep runs (also Esc), in the wizard and the microphone calibration.
+struct StopSweepButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button("Stop sweep", role: .cancel, action: action).keyboardShortcut(.cancelAction)
+            .help("Silence the sweep now and discard this run. Earlier measurements are kept.")
     }
 }
 

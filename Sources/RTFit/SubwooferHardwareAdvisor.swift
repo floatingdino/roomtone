@@ -82,6 +82,8 @@ public enum SubwooferHardwareAdvisor {
         public var residualDB: Double
         /// The model at `setting`, dB.
         public var modelled: FrequencyResponse
+        /// The sub alone at `setting`, dB.
+        public var subBranch: FrequencyResponse
     }
 
     public enum AdviceError: Error, Equatable, CustomStringConvertible {
@@ -134,7 +136,8 @@ public enum SubwooferHardwareAdvisor {
         let wide = (options.gainRange.lowerBound - 10)...(options.gainRange.upperBound + 10)
         let best = m.search(gainRange: wide) { rms($0, c) }
         return Reading(setting: best.setting, polarityKnown: m.timed, residualDB: best.score,
-                       modelled: FrequencyResponse(frequencies: m.grid, magnitudeDB: m.sumDB(best.setting)))
+                       modelled: FrequencyResponse(frequencies: m.grid, magnitudeDB: m.sumDB(best.setting)),
+                       subBranch: FrequencyResponse(frequencies: m.grid, magnitudeDB: m.subDB(best.setting)))
     }
 
     private static func rms(_ a: [Double], _ b: [Double]) -> Double {
