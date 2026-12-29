@@ -242,9 +242,10 @@ final class SB10WizardSubwooferTests: XCTestCase {
         w.crossoverSlope = .lr2
         w.highPassMains = false
         XCTAssertNil(w.savedProfile, "the saved profile no longer matches")
+        await w.refreshSubwoofer()   // superseded by the refreshes the three changes above queued
         await w.refreshSubwoofer()
         let s = try XCTUnwrap(w.subwooferSetup)
-        XCTAssertEqual(s.mainsDelayMS, 1.5, accuracy: 0.1, "ideal speakers: still the distance difference")
+        XCTAssertEqual(s.mainsDelayMS, 3.36, accuracy: 0.1, "the distance (1.5 ms) plus the sub's low-pass, which full-range mains don't share")
         XCTAssertEqual(w.subwooferBassManagement?.crossover, Crossover(frequency: 120, slope: .lr2))
         XCTAssertEqual(w.subwooferBassManagement?.highPassMains, false)
 
