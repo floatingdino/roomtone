@@ -191,13 +191,28 @@ extension MeasurementWizardModel {
                                    measured: FrequencyResponse(frequencies: on, magnitudeDB: c), errorDB: err, instructions: todo)
     }
 
+    /// Where the last check sweep read the controls. Nil before a check, and when the model doesn't explain the sweep.
+    private var currentReading: SubwooferHardwareAdvisor.Reading? {
+        hardwareCheck.flatMap { $0.reading.residualDB <= WizardHardwareCheck.maxResidualDB ? $0.reading : nil }
+    }
+
+    /// "currently about 80 Hz": the low-pass knob in `currentReading`. At either end of the range searched the knob
+    /// may be further still.
+    private var currentLowPassNote: String? {
+        guard let r = currentReading else { return nil }
+        let hz = r.setting.lowPassHz, range = hardwareOptions.lowPassRange
+        if hz >= range.upperBound { return String(format: "currently %.0f Hz or higher", hz) }
+        if hz <= range.lowerBound { return String(format: "currently %.0f Hz or lower", hz) }
+        return String(format: "currently about %.0f Hz", hz)
+    }
+
     /// The advice as lines to act on.
     public var hardwareAdviceLines: [String] {
         guard let a = hardwareAdvice else { return [] }
         let s = a.setting
         let volume = abs(s.gainDB) < 0.75 ? "leave it where it is"
             : String(format: "turn it %@ about %.0f dB from where it is", s.gainDB < 0 ? "down" : "up", abs(s.gainDB).rounded())
-        return [String(format: "Low-pass (crossover) knob: about %.0f Hz", s.lowPassHz),
+        return [String(format: "Low-pass (crossover) knob: about %.0f Hz", s.lowPassHz) + (currentLowPassNote.map { " (\($0))" } ?? ""),
                 "Volume: \(volume)",
                 "Phase switch: " + (a.polarityKnown ? (s.inverted ? "180°" : "0°") : "try 0° and 180°, keep the one with more bass")]
     }
@@ -226,8 +241,8 @@ extension MeasurementWizardModel {
         subwoofer: "Switch the main speakers off (or unplug them) and the subwoofer on. Turn its low-pass (crossover) knob as high as it goes, or to LFE/bypass, set its phase switch to 0° and leave its volume where you normally have it.",
         check: "Set the subwoofer as advised, switch everything on and check. Dial markings are rough: the check reads back where the controls really are.")
 
-    /// The step's plot: the main speakers, the subwoofer as advised, the target, the predicted sum and (after a check)
-    /// the measured one, with the target's mean over the band at 0 dB.
+    /// The step's plot: the main speakers, the subwoofer as advised and (after a check) as it is set now, the target,
+    /// the predicted sum and (after a check) the measured one, with the target's mean over the band at 0 dB.
     public var hardwarePlot: PlotModel? {
         guard let a = hardwareAdvice, let r = hardwareResponses, let mains = r.mains.resampled(to: a.predicted.frequencies) else { return nil }
         let ref = a.target.magnitudeDB.reduce(0, +) / Double(max(1, a.target.magnitudeDB.count))
@@ -236,6 +251,9 @@ extension MeasurementWizardModel {
                       PlotTrace(label: "Subwoofer (as advised)", role: .reference, response: flat(a.subBranch)),
                       PlotTrace(label: "Target", role: .target, response: flat(a.target)),
                       PlotTrace(label: "Together (predicted)", role: .predicted, response: flat(a.predicted))]
+        if let now = currentReading {
+            traces.insert(PlotTrace(label: "Subwoofer (current)", role: .reference, response: flat(now.subBranch)), at: 2)
+        }
         if let c = hardwareCheck { traces.append(PlotTrace(label: "Together (measured)", role: .verification, response: flat(c.measured))) }
         return PlotModel(traces: traces, dbRange: -24...12)
     }

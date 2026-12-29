@@ -101,6 +101,7 @@ final class SB11WizardSubwooferHardwareTests: XCTestCase {
         XCTAssertLessThan(a.setting.gainDB, 0, "the sub is 6 dB louder than the mains")
         XCTAssertLessThan(a.errorDB, a.currentErrorDB - 1)
         XCTAssertEqual(w.hardwareAdviceLines.count, 3)
+        XCTAssertFalse(w.hardwareAdviceLines[0].contains("currently"), "unknown before a check sweep")
         XCTAssertEqual(w.hardwarePlot?.traces.map(\.label), ["Main speakers", "Subwoofer (as advised)", "Target", "Together (predicted)"])
 
         // Controls off the advice: the check says which way to turn each.
@@ -114,6 +115,16 @@ final class SB11WizardSubwooferHardwareTests: XCTestCase {
         XCTAssertTrue(c.instructions.contains { $0.contains("volume down") }, "\(c.instructions)")
         XCTAssertTrue(c.instructions.contains { $0.contains("low-pass down") }, "\(c.instructions)")
         XCTAssertTrue(c.instructions.contains { $0.contains("phase switch") }, "\(c.instructions)")
+        XCTAssertEqual(w.hardwareAdviceLines[0], String(format: "Low-pass (crossover) knob: about %.0f Hz (currently about %.0f Hz)",
+                                                        a.setting.lowPassHz, c.reading.setting.lowPassHz))
+        XCTAssertEqual(w.hardwarePlot?.traces.map(\.label), ["Main speakers", "Subwoofer (as advised)", "Subwoofer (current)",
+                                                              "Target", "Together (predicted)", "Together (measured)"])
+        // A sweep the model can't explain, or a reading at the end of the range, is not passed off as a value.
+        w.hardwareCheck?.reading.setting.lowPassHz = 200
+        XCTAssertTrue(w.hardwareAdviceLines[0].hasSuffix("(currently 200 Hz or higher)"), w.hardwareAdviceLines[0])
+        w.hardwareCheck?.reading.residualDB = WizardHardwareCheck.maxResidualDB + 1
+        XCTAssertFalse(w.hardwareAdviceLines[0].contains("currently"))
+        XCTAssertFalse(w.hardwarePlot?.traces.contains { $0.label == "Subwoofer (current)" } == true)
 
         // As advised: the check agrees and the measured sum is what was predicted.
         room.state = .init(lowPassHz: a.setting.lowPassHz, gainDB: a.setting.gainDB, inverted: a.setting.inverted)

@@ -43,6 +43,8 @@ final class SB11HardwareAdvisorTests: XCTestCase {
         let r = try SubwooferHardwareAdvisor.identify(mains: response(mains), sub: response(sub), combined: response(both, phase: false))
         XCTAssertEqual(r.setting, known)
         XCTAssertLessThan(r.residualDB, 0.05)
+        let at50 = 20 * log10(sub[grid.firstIndex { $0 >= 50 }!].magnitude) + known.gainDB
+        XCTAssertEqual(try XCTUnwrap(r.subBranch.magnitude(at: 50)), at50, accuracy: 1.5, "the sub alone, turned down 3 dB")
 
         // The wrong slope still lands near, with a residual that says the model is off.
         let other = try SubwooferHardwareAdvisor.identify(mains: response(mains), sub: response(sub), combined: response(both, phase: false),
