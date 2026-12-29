@@ -192,6 +192,19 @@ final class T56PlotAndMonitorTests: XCTestCase {
         XCTAssertNil(SpectrumAlignment.levelOffset(frequencies: f, levels: music, reference: []))
     }
 
+    func testLiveSpectrumHeadroomRaisesOnlyTheTopOfTheLevelScale() {
+        let plot = PlotModel.response(raw: r { self.tilt($0) + 0.5 }, target: r(tilt), predicted: r(tilt))
+        XCTAssertLessThan(plot.dbRange.upperBound, 24)
+        let live = plot.withLiveSpectrumHeadroom()
+        XCTAssertEqual(live.dbRange, plot.dbRange.lowerBound...24)
+        XCTAssertEqual(live.traces, plot.traces)
+        // A range that is already taller is kept.
+        XCTAssertEqual(PlotModel(traces: plot.traces, dbRange: -20...30).withLiveSpectrumHeadroom().dbRange, -20...30)
+        // Difference plots keep their tight symmetric range.
+        let d = plot.deviation()!
+        XCTAssertEqual(d.withLiveSpectrumHeadroom().dbRange, d.dbRange)
+    }
+
     func testAlignmentEasesSlowly() {
         let a = SpectrumAlignment()
         let t0 = Date()
