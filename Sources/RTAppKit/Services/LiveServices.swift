@@ -191,6 +191,14 @@ public struct LiveAudioRunner: MeasurementAudioRunning {
     public init() {}
 
     public func playRecord(_ r: PlayRecordRequest, signal: [Float]) async throws -> RecordedTake {
+        try await run(r, signal: signal, onCapture: nil)
+    }
+
+    public func playRecord(_ r: PlayRecordRequest, signal: [Float], onCapture: @escaping @Sendable ([[Float]]) -> Void) async throws -> RecordedTake {
+        try await run(r, signal: signal, onCapture: onCapture)
+    }
+
+    private func run(_ r: PlayRecordRequest, signal: [Float], onCapture: (@Sendable ([[Float]]) -> Void)?) async throws -> RecordedTake {
         guard r.maxOutputGainDB.isFinite, r.maxOutputGainDB <= AudioSafety.hardMaxDBFS else {
             throw WizardRefusal.levelAboveHardMaximum
         }
@@ -199,7 +207,7 @@ public struct LiveAudioRunner: MeasurementAudioRunning {
             inputDeviceUID: r.inputUID, inputChannels: r.inputChannels,
             sampleRate: r.sampleRate, maxOutputGainDB: r.maxOutputGainDB, tailSeconds: r.tailSeconds,
             allowPhysicalOutput: r.allowPhysicalOutput)
-        return RecordedTake(try await PlayRecordSession(cfg).runAsync(signal: [signal]))
+        return RecordedTake(try await PlayRecordSession(cfg).runAsync(signal: [signal], onCapture: onCapture))
     }
 }
 
