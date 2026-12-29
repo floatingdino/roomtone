@@ -251,11 +251,11 @@ extension MeasurementWizardModel {
         let ref = a.target.magnitudeDB.reduce(0, +) / Double(max(1, a.target.magnitudeDB.count))
         func flat(_ x: FrequencyResponse) -> FrequencyResponse { FrequencyResponse(frequencies: x.frequencies, magnitudeDB: x.magnitudeDB).offset(by: -ref) }
         var traces = [PlotTrace(label: "Main speakers", role: .measurement, response: flat(mains)),
-                      PlotTrace(label: "Subwoofer (as advised)", role: .reference, response: flat(a.subBranch)),
+                      PlotTrace(label: "Sub (advised)", role: .reference, response: flat(a.subBranch)),
                       PlotTrace(label: "Target", role: .target, response: flat(a.target)),
                       PlotTrace(label: "Together (predicted)", role: .predicted, response: flat(a.predicted))]
         if let now = currentReading {
-            traces.insert(PlotTrace(label: "Subwoofer (current)", role: .reference, response: flat(now.subBranch)), at: 2)
+            traces.insert(PlotTrace(label: "Sub (current)", role: .reference, response: flat(now.subBranch)), at: 2)
         }
         if let c = hardwareCheck { traces.append(PlotTrace(label: "Together (measured)", role: .verification, response: flat(c.measured))) }
         return PlotModel(traces: traces, dbRange: -24...12)
