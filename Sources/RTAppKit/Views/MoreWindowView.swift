@@ -86,20 +86,23 @@ private struct ProfilesTab: View {
     private var profileSplit: some View {
         HSplitView {
             VStack(alignment: .leading) {
-                List(selection: $manager.selectedProfileID) {
-                    ForEach(manager.app.profiles) { p in
-                        VStack(alignment: .leading) {
-                            Text(p.name)
-                            Text("\(p.kind.rawValue) · \(p.source.rawValue) · \(p.filters.count) filters").font(.caption2).foregroundStyle(.secondary)
-                        }
-                        .tag(Optional(p.id))
-                        .contextMenu {
-                            Button("Rename…") { renaming = p.id; renameText = p.name }
-                            Button("Duplicate") { manager.duplicate(p.id) }
-                            Divider()
-                            Button("Move to Trash", role: .destructive) { manager.delete(p.id) }
+                ScrollViewReader { list in
+                    List(selection: $manager.selectedProfileID) {
+                        ForEach(manager.app.profiles) { p in
+                            VStack(alignment: .leading) {
+                                Text(p.name)
+                                Text("\(p.kind.rawValue) · \(p.source.rawValue) · \(p.filters.count) filters").font(.caption2).foregroundStyle(.secondary)
+                            }
+                            .tag(Optional(p.id))
+                            .contextMenu {
+                                Button("Rename…") { renaming = p.id; renameText = p.name }
+                                Button("Duplicate") { manager.duplicate(p.id) }
+                                Divider()
+                                Button("Move to Trash", role: .destructive) { manager.delete(p.id) }
+                            }
                         }
                     }
+                    .onChange(of: manager.selectedProfileID) { _, id in if let id { list.scrollTo(id) } }
                 }
                 HStack {
                     Button { manager.newEmptyProfile() } label: { Image(systemName: "plus") }.help("New empty profile").accessibilityLabel("New empty profile")

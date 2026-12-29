@@ -1152,6 +1152,7 @@ public final class MeasurementWizardModel {
         let assignTo = assignToOutput ? outputDevice?.outputIdentity : nil
         do {
             savedProfile = try app.save(profile, assignTo: assignTo, dataSourceOnly: assignToDataSourceOnly)
+            if let id = savedProfile?.id { app.showCalibratedProfile(id) }
             recordHistory()   // T37: keep the measurement in the output's history
             step = .save
             error = nil

@@ -18,6 +18,7 @@ All notable changes to Roomtone are listed here. The format follows
 
 ### Changed
 
+- An open Profiles screen goes to a new calibration's profile as soon as it is saved (unsaved edits stay open).
 - The live spectrum follows the low end about twice as fast (shorter analysis window below 300 Hz). Pure tones
   below about 100 Hz spread slightly into the neighbouring bands as a result.
 - The correction uses about a third of the processor time it did, with exactly the same sound.
