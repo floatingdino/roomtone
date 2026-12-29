@@ -22,6 +22,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var sweepDuration: Double = 6
     /// Back-to-back sweeps per measurement, synchronously averaged (T23, 1…8).
     public var sweepRepeats: Int = 1
+    /// The wizard chooses the number, range, length and level of its sweeps from the confidence reached.
+    public var adaptiveSweeps: Bool = true
     /// Mic calibrations (their `MicCalLibrary` ids) whose file stores the correction rather than the response (T23).
     public var invertedMicCalibrations: [String] = []
     /// Sidetone ("hear yourself") configuration (T22). `allowPhysicalOutput` is never persisted as true: the
@@ -57,6 +59,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         lastMeasurementInputUID = try? c.decodeIfPresent(String.self, forKey: .lastMeasurementInputUID)
         sweepDuration = (try? c.decodeIfPresent(Double.self, forKey: .sweepDuration)) ?? d.sweepDuration
         sweepRepeats = (try? c.decodeIfPresent(Int.self, forKey: .sweepRepeats)) ?? d.sweepRepeats
+        adaptiveSweeps = (try? c.decodeIfPresent(Bool.self, forKey: .adaptiveSweeps)) ?? d.adaptiveSweeps
         invertedMicCalibrations = (try? c.decodeIfPresent([String].self, forKey: .invertedMicCalibrations)) ?? []
         sidetone = (try? c.decodeIfPresent(Sidetone.Settings.self, forKey: .sidetone)) ?? d.sidetone
         sidetone.allowPhysicalOutput = false

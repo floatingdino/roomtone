@@ -151,9 +151,12 @@ struct GuidedMeasureStep: View {
                 }
             }
             if wizard.busy { ProgressView(value: wizard.progress) }
+            SweepPanels(wizard: wizard, role: .main)
             if !wizard.takes.isEmpty { overlay }
             if !wizard.takes.isEmpty || !wizard.droppedSpots.isEmpty { positionList }
-            Text("Level \(Fmt.dbfs(wizard.levelDBFS)), \(SweepSettings(duration: wizard.sweepDuration, repeats: wizard.sweepRepeats).label) sweep\(wizard.isLeftRight ? " per speaker" : "").")
+            Text(wizard.adaptiveSweeps
+                 ? "\(SweepSettings(duration: wizard.sweepDuration, repeats: 1).label) sweep\(wizard.isLeftRight ? " per speaker" : ""), then more only where the confidence is below \(Int(SweepConfidence.target * 100))%."
+                 : "\(SweepSettings(duration: wizard.sweepDuration, repeats: wizard.sweepRepeats).label) sweep\(wizard.isLeftRight ? " per speaker" : "").")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -214,6 +217,9 @@ struct GuidedMeasureStep: View {
                       systemImage: flagged || poor ? "exclamationmark.triangle" : "checkmark.circle")
                     .foregroundStyle(flagged || poor ? Color.orange : Color.primary)
                 Spacer()
+                if let c = [t.left.confidence, t.right?.confidence].compactMap({ $0 }).min(by: { $0.value < $1.value }) {
+                    ConfidenceBadge(confidence: c, compact: true)
+                }
                 Button("Redo") { Task { await wizard.redoPosition(spot) } }
                     .controlSize(.small).disabled(wizard.busy || !wizard.canStartMeasuring)
                     .help("Measure this position again; the new sweep replaces it.")

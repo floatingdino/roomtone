@@ -64,6 +64,7 @@ final class T23WizardTests: XCTestCase {
         let (app, w) = await makeWizard(h)
         XCTAssertEqual(WizardAnalysis.sweepDurations, [3, 6, 12, 20, 30])
         XCTAssertEqual(WizardAnalysis.sweepRepeatRange, 1...8)
+        w.adaptiveSweeps = false
         w.sweepRepeats = 3
         let onePass = w.estimatedTotalSeconds  // 0.5 lead + 3 × ~3.15 s (synchronised) + 2 × 1 s gaps + 1 s trail + 0.5 s tail
         XCTAssertEqual(onePass, 13.45, accuracy: 0.05)
@@ -102,6 +103,7 @@ final class T23WizardTests: XCTestCase {
         // Low level into noise: bass bands are marginal/unreliable and the analyser recommends more energy.
         let h = try Harness(audio: .loopback(gainDB: 8, noiseDBFS: -62, roomMode: nil)); defer { h.cleanup() }
         let (app, w) = await makeWizard(h)
+        w.adaptiveSweeps = false
         await w.playLevelCheck()
         await w.measureNextPosition()
         let o = try XCTUnwrap(w.outcome, "\(String(describing: w.error))")

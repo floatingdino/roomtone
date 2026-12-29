@@ -81,6 +81,10 @@ public struct PositionMeasurement: Sendable {
     public var acousticDelaySamples: Int?
     public var appliedGainDB: Double
     public var cleanIO: Bool
+    /// How far the curve can be trusted (nil for a moving-mic average or without a noise estimate).
+    public var confidence: SweepConfidence? = nil
+    /// Sweeps averaged into it.
+    public var sweepCount: Int = 1
 }
 
 /// One measured microphone spot (T34): its number on the position map and the sweep of each speaker.

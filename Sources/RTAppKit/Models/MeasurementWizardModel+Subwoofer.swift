@@ -244,8 +244,8 @@ extension MeasurementWizardModel {
     public var subwooferInstruction: String {
         let spot = isMovingMic || positions == 1 ? "the centre of the listening position"
             : "\(spotLabel(subwooferReferenceSpot).lowercased()), where you measured the main speakers"
-        return "Put the mic back at \(spot), pointing the same way as before. One sweep then plays on the subwoofer alone "
-            + "(output \((subwooferChannel ?? 0) + 1)), full range, at the level you checked (\(Fmt.dbfs(levelDBFS))). "
+        return "Put the mic back at \(spot), pointing the same way as before. The sweep then plays on the subwoofer alone "
+            + "(output \((subwooferChannel ?? 0) + 1)), at \(Fmt.dbfs(sweepLevel(.subwoofer))). "
             + "Leave the subwoofer's own volume where you normally have it, set its phase switch to 0° and turn its own "
             + "low-pass (crossover) knob as high as it goes, or to LFE/bypass: Roomtone does the crossover."
     }
@@ -273,6 +273,7 @@ extension MeasurementWizardModel {
     /// Forgets the subwoofer's measurement and everything derived from it.
     func clearSubwoofer() {
         subwooferGeneration += 1
+        if pendingRun?.purpose == .subwoofer { clearSweepRequest() }
         subwooferMeasurement = nil; subwooferSetup = nil; subwooferProblem = nil
     }
 

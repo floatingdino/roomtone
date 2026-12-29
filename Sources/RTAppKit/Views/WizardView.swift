@@ -228,12 +228,12 @@ private struct SetupStep: View {
                         }
                     }
                     if wizard.hasSubwoofer {
-                        Text("After the fit, one more sweep measures the subwoofer alone. Its level, delay, polarity and EQ are saved with the profile.")
+                        Text("After the fit, the subwoofer is measured alone. Its level, delay, polarity and EQ are saved with the profile.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         if let n = wizard.subwooferTimingNote { NoticeText(text: n) }
                     }
                     if wizard.hasSharedSubwoofer {
-                        Text("After the level check, three sweeps work out where to set the subwoofer's own low-pass, volume and phase switch so that it and the main speakers need the least correction. You need to be able to switch the subwoofer and the main speakers off separately.")
+                        Text("After the level check, three measurements work out where to set the subwoofer's own low-pass, volume and phase switch so that it and the main speakers need the least correction. You need to be able to switch the subwoofer and the main speakers off separately.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         if wizard.loopbackChannel == nil {
                             NoticeText(text: "Without a loopback reference the phase switch can't be advised, only the low-pass and the volume.")
@@ -309,17 +309,21 @@ private struct SetupStep: View {
                     Text("Moving mic (pink noise while you move the mic)").tag(MeasureMethod.movingMic)
                 }
                 .help("Moving mic: one 20–30 s pink-noise capture averaged over the listening area. Magnitude only (no delay). Can also be chosen on the Measure step.")
-                Picker("Length", selection: $wizard.sweepDuration) {
+                Toggle("Adjust sweeps automatically", isOn: $wizard.adaptiveSweeps)
+                    .help("After each sweep Roomtone works out how sure the curve is. It stops at \(Int(SweepConfidence.target * 100))%, otherwise it sweeps the uncertain frequencies again, longer or louder, never above your volume limit.")
+                Picker(wizard.adaptiveSweeps ? "Length of the first sweep" : "Length", selection: $wizard.sweepDuration) {
                     ForEach(WizardAnalysis.sweepDurations, id: \.self) { Text("\(Int($0)) s").tag($0) }
                 }
-                Stepper("Repeats per sweep: \(wizard.sweepRepeats)", value: $wizard.sweepRepeats, in: WizardAnalysis.sweepRepeatRange)
-                    .help("Back-to-back sweeps averaged together: each doubling adds about 3 dB of signal-to-noise.")
+                if !wizard.adaptiveSweeps {
+                    Stepper("Repeats per sweep: \(wizard.sweepRepeats)", value: $wizard.sweepRepeats, in: WizardAnalysis.sweepRepeatRange)
+                        .help("Back-to-back sweeps averaged together: each doubling adds about 3 dB of signal-to-noise.")
+                }
                 Picker("Microphone positions", selection: $wizard.positions) {
                     ForEach(Set(MeasurementSpotLayout.offeredCounts + [wizard.positions]).sorted(), id: \.self) { n in
                         Text(n == 1 ? "Centre only (quick)" : "\(n) around the listening position").tag(n)
                     }
                 }
-                Text("Longer sweeps or repeats clean up the bass in a noisy room. Several positions around the listening spot (30–50 cm apart, shown on a map in the Measure step) are averaged for a steadier result.")
+                Text((wizard.adaptiveSweeps ? "" : "Longer sweeps or repeats clean up the bass in a noisy room. ") + "Several positions around the listening spot (30–50 cm apart, shown on a map in the Measure step) are averaged for a steadier result.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Label(wizard.estimatedTimeText, systemImage: "clock").font(.caption)
             }
@@ -478,6 +482,14 @@ private struct ResultStep: View {
             if let o = wizard.outcome {
                 headline(o, prefix: wizard.isLeftRight ? "Left: " : "")
                 if let r = wizard.rightOutcome { headline(r, prefix: "Right: ") }
+                if let c = wizard.measurementConfidence {
+                    HStack {
+                        ConfidenceBadge(confidence: c)
+                        if !c.isReached, let weak = c.weakRange {
+                            Text("Least certain: \(Fmt.range(weak)).").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 if let plot = wizard.resultPlot { ResponsePlotView(model: plot).frame(minHeight: 260) }
                 if let n = wizard.driftNote { NoticeText(text: n, systemImage: "exclamationmark.triangle") }   // T37
                 ForEach(o.details, id: \.self) { NoticeText(text: (wizard.isLeftRight ? "Left: " : "") + $0, systemImage: "info.circle") }
@@ -630,6 +642,7 @@ private struct SaveStep: View {
                 }
                 Text("Optional: verify the result. One more sweep is played with the correction applied (at the same level) and compared with the target.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                LiveSweepView(wizard: wizard)
             }
         }
     }
@@ -640,6 +653,7 @@ private struct VerifyStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            LiveSweepView(wizard: wizard)
             if let v = wizard.verification {
                 section(v, plot: wizard.verificationPlot, prefix: wizard.isLeftRight ? "Left: " : "")
                 if let r = wizard.rightVerification { section(r, plot: wizard.rightVerificationPlot, prefix: "Right: ") }

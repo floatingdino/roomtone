@@ -155,7 +155,8 @@ The wizard has seven steps: **Setup → Level → Measure → Result → Fit →
   selected) is for files that store the correction rather than the mic's response; it is remembered with that file.
   See [Mic calibration files](#mic-calibration-files).
 - **Target** ([Targets](#targets)), with bass/tilt sliders for the parametric room targets.
-- **Sweep**: length 3, 6, 12, 20 or 30 s, **repeats per sweep** 1–8 (back-to-back sweeps, synchronously averaged;
+- **Sweep**: **Adjust sweeps automatically** (on by default; see [Measure](#3-measure-wizard-3-measurepng)), length 3, 6,
+  12, 20 or 30 s (of the first sweep), with the automatic setting off **repeats per sweep** 1–8 (back-to-back sweeps, synchronously averaged;
   each doubling adds about 3 dB SNR), and **microphone positions**: *Centre only* (quick), 3, 5 or 9 (also
   changeable on the Measure step). The estimated total playback time
   (positions × passes × sweep, e.g. "≈ 54 s of playback (left + right, 2 × 12 s)") is shown here and on the Level step,
@@ -200,6 +201,8 @@ the subwoofer and the main speakers off separately. Keep the mic at the centre o
    reads back where the controls really are and says which way to turn each one (`wizard-subhw-3-check-off.png`).
    Adjust and check again until it says the controls match the advice (`wizard-subhw-3-check-ok.png`).
 
+The sweeps adjust themselves and ask for more volume here just as in [Measure](#3-measure-wizard-3-measurepng).
+
 Then start the measurement with everything on: the correction is made for the speakers and subwoofer together.
 
 The phase switch is only advised with a loopback cable (see below); without one, try both positions and keep the one
@@ -214,6 +217,13 @@ first, then around it 40 cm apart (left, right, in front, behind, then the diago
 with where to put the mic, a reminder to keep the capsule at ear height on a stand, and which way to point it: up at
 the ceiling for a 90° calibration file, at the speakers for a 0° file (the file name or header says which; if it
 doesn't, just point it the same way every time).
+
+The curve is drawn while each sweep plays (`wizard-3-measure-live.png`). After it, the step shows a **confidence**: how
+far the curve stands above the noise, and how well repeated sweeps agree. At 90% it is finished. Below that, Roomtone
+sweeps again by itself, only over the uncertain frequencies, longer or up to 6 dB louder, but never above your **volume
+limit**. When that isn't enough it stops and asks (`wizard-3-measure-ask.png`): allow 6 dB more volume, try again after
+clipping or a sweep that wasn't heard, sweep more, or **keep** what there is. **Finish after this sweep** stops early.
+**Sweep level** and **Volume limit** are on the step as well, so there is no need to go back to the level check.
 
 One click per position (in left/right mode one click sweeps the left speaker, then the right). Each finished
 position's curve is drawn on a plot with the **running average** (`wizard-3-measure-overlay.png`). Each position is
@@ -264,7 +274,7 @@ The messages, and what to do about them:
 |---|---|
 | "Trustworthy from X to Y." | The band where the effective (post-deconvolution) SNR is high enough. With "Only correct the trustworthy range" on, the fit stays inside it. |
 | "Too noisy around … — the correction leaves those alone." | Octave bands below the SNR threshold. They are not corrected. |
-| "To clean up …: use N repeats of a T s sweep / a T s sweep, or play X dB louder." | What it would take to make the noisy bands usable. When the measurement is marginal the step also offers **Use suggested settings (…)**: it picks the cheapest offered length × repeats (up to 30 s × 8) with that much sweep energy and starts over at the level check. It never changes the level; nothing plays until you click. "… can't be reached this way" means the speaker or the noise sets the limit. |
+| "To clean up …: use N repeats of a T s sweep / a T s sweep, or play X dB louder." | What it would take to make the noisy bands usable. With *Adjust sweeps automatically* off, a marginal measurement also offers **Use suggested settings (…)**: it picks the cheapest offered length × repeats (up to 30 s × 8) with that much sweep energy and starts over at the level check. It never changes the level; nothing plays until you click. "… can't be reached this way" means the speaker or the noise sets the limit. |
 | "Mains hum at 50/60 Hz …" | Electrical hum (ground loop, nearby power supply). |
 | "A steady tone at X Hz and its harmonics … likely a fan, pump or air-conditioning." | Rotating machinery. Switch it off for the measurement if you can. On this Mac's rig this is a 27 Hz series. |
 | "The audio interface reported a dropout …" | Measure again. |

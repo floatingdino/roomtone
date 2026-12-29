@@ -1,5 +1,6 @@
 import RTCore
 import RTFit
+import RTMeasure
 import RTProfile
 import SwiftUI
 
@@ -29,6 +30,8 @@ struct SubwooferStep: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Subwoofer").font(.title3.weight(.semibold))
+            SweepPanels(wizard: wizard, role: .subwoofer)
+            if !wizard.busy, let c = wizard.subwooferMeasurement?.confidence { ConfidenceBadge(confidence: c) }
             if let s = wizard.subwooferSetup {
                 result(s)
             } else {
@@ -71,7 +74,7 @@ struct SubwooferStep: View {
         ForEach(s.warnings, id: \.self) { NoticeText(text: $0, systemImage: "exclamationmark.circle") }
         HStack {
             Button("Measure subwoofer again") { Task { await wizard.measureSubwoofer() } }.disabled(wizard.busy)
-            Text("Plays one sweep on output \((wizard.subwooferChannel ?? 0) + 1).").font(.caption).foregroundStyle(.secondary)
+            Text("Plays on output \((wizard.subwooferChannel ?? 0) + 1).").font(.caption).foregroundStyle(.secondary)
         }
     }
 }
@@ -85,14 +88,15 @@ struct SubwooferHardwareStep: View {
         let text = MeasurementWizardModel.hardwareInstructions
         VStack(alignment: .leading, spacing: 12) {
             Text("Subwoofer setup").font(.title3.weight(.semibold))
-            Text("The subwoofer plays from the same outputs as the main speakers, so its own knobs do the crossover. Three sweeps find where to set them so the two together sit closest to the target and the correction has the least to do. Each plays on the main outputs at the level you checked (\(Fmt.dbfs(wizard.levelDBFS))). You can skip this step.")
+            Text("The subwoofer plays from the same outputs as the main speakers, so its own knobs do the crossover. Three measurements find where to set them so the two together sit closest to the target and the correction has the least to do. Each plays on the main outputs at \(Fmt.dbfs(wizard.sweepLevel(.subwoofer))). You can skip this step.")
                 .fixedSize(horizontal: false, vertical: true)
+            SweepPanels(wizard: wizard, role: .subwoofer)
             if let p = wizard.hardwareProblem {
                 Label(p, systemImage: "xmark.octagon").foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             }
-            stage(1, "Main speakers alone", text.mains, done: wizard.hardwareMains != nil,
+            stage(1, "Main speakers alone", text.mains, done: wizard.hardwareMains != nil, confidence: wizard.hardwareMains?.confidence,
                   button: wizard.hardwareMains == nil ? "Measure main speakers" : "Measure again") { await wizard.measureHardwareMains() }
-            stage(2, "Subwoofer alone", text.subwoofer, done: wizard.hardwareSubwoofer != nil,
+            stage(2, "Subwoofer alone", text.subwoofer, done: wizard.hardwareSubwoofer != nil, confidence: wizard.hardwareSubwoofer?.confidence,
                   button: wizard.hardwareSubwoofer == nil ? "Measure subwoofer" : "Measure again") { await wizard.measureHardwareSubwoofer() }
             if wizard.hardwareAdvice != nil {
                 GroupBox("Set the subwoofer to") {
@@ -125,7 +129,7 @@ struct SubwooferHardwareStep: View {
         }
     }
 
-    private func stage(_ number: Int, _ title: String, _ text: String, done: Bool, button: String, action: @escaping () async -> Void) -> some View {
+    private func stage(_ number: Int, _ title: String, _ text: String, done: Bool, confidence: SweepConfidence? = nil, button: String, action: @escaping () async -> Void) -> some View {
         GroupBox {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: done ? "checkmark.circle.fill" : "\(number).circle").font(.title3).foregroundStyle(done ? Color.green : Color.secondary)
@@ -134,6 +138,7 @@ struct SubwooferHardwareStep: View {
                     Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
+                if let confidence { ConfidenceBadge(confidence: confidence, compact: true) }
                 Button(button) { Task { await action() } }.disabled(wizard.busy)
             }
             .padding(4)

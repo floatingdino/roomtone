@@ -15,6 +15,13 @@ All notable changes to Roomtone are listed here. The format follows
 - Sub setup step in the calibration wizard, for a subwoofer fed from the same outputs as the main speakers: sweeps of
   the speakers alone and the subwoofer alone give advice for the subwoofer's own low-pass, volume and phase switch, and
   a check sweep reads back where the controls are and says what to turn. The phase switch needs a loopback cable.
+- The curve is drawn while each sweep plays, for the main speakers, the subwoofer and verification.
+- The wizard works out how far each measurement can be trusted, shows it as a confidence value, and adjusts the sweeps to
+  it: it stops as soon as 90% is reached, otherwise it sweeps the uncertain frequencies again, longer or louder (at most
+  6 dB per sweep and never above your volume limit). When it needs you, it asks on the spot. *Adjust sweeps
+  automatically* in Setup turns this off.
+- Sweep level and volume limit can be changed on the Measure, Sub setup and Subwoofer steps, without going back to the
+  level check. The subwoofer's sweeps have their own level.
 
 ### Changed
 

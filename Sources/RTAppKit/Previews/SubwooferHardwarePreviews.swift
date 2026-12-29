@@ -58,7 +58,8 @@ enum SubwooferHardwarePreviews {
         var problems: [String] = []
         var (env, _) = AppEnvironment.preview(root: root.appendingPathComponent("SubwooferHardwarePreviews", isDirectory: true))
         let room = PreviewSharedSubRunner()
-        env.audio = room
+        let live = LiveSweepPreviewRunner(room: room)
+        env.audio = live
         let app = AppModel(environment: env)
         app.settings.update { $0.introAcknowledged = true; $0.setupAssistantSeen = true }
         await app.launch()
@@ -82,7 +83,14 @@ enum SubwooferHardwarePreviews {
         room.state = .init(mainsOn: true, subOn: false)
         await w.measureHardwareMains()
         room.state = .init(mainsOn: false, subOn: true)
-        await w.measureHardwareSubwoofer()
+        live.pause(atSweep: 1)
+        async let sub: Void = w.measureHardwareSubwoofer()
+        await live.waitUntilPaused()
+        for _ in 0..<200 where (w.liveSweep?.trace?.count ?? 0) < 12 { try? await Task.sleep(nanoseconds: 10_000_000) }
+        save("wizard-subhw-3-live", AnyView(WizardView(wizard: w)), CGSize(width: 700, height: 1100), false)
+        if (w.liveSweep?.trace?.count ?? 0) < 12 { problems.append("wizard sub setup: no curve while sweeping") }
+        live.resume()
+        await sub
         guard let advice = w.hardwareAdvice else { return ["wizard sub setup: no advice (\(w.hardwareProblem ?? w.error?.message ?? "?"))"] }
         save("wizard-subhw-3-advice", AnyView(WizardView(wizard: w)), CGSize(width: 700, height: 1150), false)
         // The low-pass dial a little high and the volume not turned down far enough.

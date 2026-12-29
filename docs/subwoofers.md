@@ -87,8 +87,8 @@ be changed on the step; the result follows without a new sweep.
 1. The main speakers are measured and fitted as usual. In "all ticked channels together" mode the **Loopback output**
    chosen in the Subwoofer section plays along with them, so mains and sub share one timing reference (left/right mode
    already drives it).
-2. **Measure subwoofer** plays one sweep on the sub's output (plus the loopback output), full range, at the checked
-   level, through the same guarded request as every sweep. The mic is at the reference spot: the centre (1) when it
+2. **Measure subwoofer** sweeps the sub's output (plus the loopback output), the first time full range at the
+   checked level, then as the [adaptive sweeps](app.md) need (confidence over 20 Hz to twice the crossover; its own level), through the same guarded request as every sweep. The mic is at the reference spot: the centre (1) when it
    was measured, else the first measured spot. A clipped sweep or one that isn't found is refused with the reason.
 3. **Sub EQ** (optional, on by default): `PEQFitter` on the sub's measurement from 20 Hz (or the bottom of its usable
    range) to an octave above the crossover, to the wizard's target; at most 5 filters and +3 dB of boost.
@@ -106,7 +106,7 @@ be changed on the step; the result follows without a new sweep.
 The plot shows the corrected mains through the high-pass, the sub through the low-pass at its level, the target and
 their predicted sum.
 
-Not part of the step: a level check on the sub (the checked level is the mains'), verification through the crossover
+Not part of the step: verification through the crossover
 (the Verify step sweeps the mains alone, full range), more than one sub, and refitting the sub's EQ when the profile is
 retargeted. The mains' own fit is unchanged by the sub: it still corrects below the crossover, where a high-pass then
 removes most of what it did.
@@ -119,7 +119,7 @@ of this is saved as bass management: the step advises where to set the sub's own
 together sit as close to the target as the hardware can get them and the fitted correction has the least left to do.
 
 Choose **Subwoofer: On the main speakers' outputs** in Setup, and the slope of the sub's low-pass (12 or 24 dB/oct). A
-**Sub setup** step then sits between Level and Measure, with three sweeps on the main outputs at the checked level, mic
+**Sub setup** step then sits between Level and Measure, with three measurements on the main outputs, starting at the checked level, mic
 at the listening position:
 
 1. **Main speakers alone** (sub switched off).
