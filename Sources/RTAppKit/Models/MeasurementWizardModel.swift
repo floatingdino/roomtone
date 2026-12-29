@@ -59,6 +59,9 @@ public final class MeasurementWizardModel {
 
     public internal(set) var step: Step = .setup
     public internal(set) var busy = false
+    @ObservationIgnored let sweepRun = SweepRun()
+    /// A sweep run is playing or being analysed and can be stopped (`abandonSweep`).
+    public var canAbandonSweep: Bool { sweepRun.canAbandon }
     public private(set) var progress: Double = 0
     public internal(set) var statusText: String?
     public var error: UserFacingError?
@@ -116,7 +119,7 @@ public final class MeasurementWizardModel {
     public internal(set) var liveSweep: LiveSweep?
     /// The sweeps stopped with a question (nil: nothing to decide).
     public internal(set) var sweepRequest: PendingSweepRequest?
-    @ObservationIgnored var pendingRun: SweepRun?
+    @ObservationIgnored var pendingRun: AdaptiveSweepRun?
     /// The user asked for no further sweeps after the running one.
     public internal(set) var sweepStopRequested = false
     /// Level of the subwoofer's sweeps once it differs from `levelDBFS`, and the last level it was heard at.
@@ -593,13 +596,15 @@ public final class MeasurementWizardModel {
         do {
             let (req, o) = try makeRequest(tail: 0.3)
             try await ensureMicrophone()
-            busy = true; statusText = "Playing test signal at \(Fmt.dbfs(levelDBFS))…"
-            defer { busy = false; statusText = nil }
+            beginSweepRun(); statusText = "Playing test signal at \(Fmt.dbfs(levelDBFS))…"
+            defer { endSweepRun() }
             let signal = WizardAnalysis.levelCheckSignal(sampleRate: o.sampleRate, levelDBFS: levelDBFS)
-            let take = try await audio.playRecord(req, signal: signal)
+            let take = try await sweepRun.play(audio, req, signal: signal)
             guard let mic = take.recording.first else { throw MeasurementError.emptyInput }
             lastReading = LevelReading.evaluate(recording: mic, loopback: take.recording.count > 1 ? take.recording[1] : nil,
                                                 levelDBFS: levelDBFS)
+            error = nil
+        } catch is CancellationError {
             error = nil
         } catch {
             self.error = ErrorMapper.map(error, context: "Level check")
@@ -746,13 +751,13 @@ public final class MeasurementWizardModel {
     }
 
     /// Sweeps `spot` (each speaker until its confidence is reached), or carries on with a run that stopped to ask.
-    func measure(spot: Int, resuming: SweepRun? = nil) async {
+    func measure(spot: Int, resuming: AdaptiveSweepRun? = nil) async {
         guard !busy else { return }
         guard canStartMeasuring else { return refuse(levelRefusal ?? setupProblems.first ?? .levelNotChecked) }
         // A (re)measurement always happens on the Measure step: it replaces the average a later step was built on.
         if step != .measure { step = .measure }
         do {
-            var run = resuming ?? SweepRun(purpose: .position(spot), passes: sweepPasses.enumerated().map { k, channels in
+            var run = resuming ?? AdaptiveSweepRun(purpose: .position(spot), passes: sweepPasses.enumerated().map { k, channels in
                 makePass(label: isLeftRight ? (k == 0 ? "Left speaker" : "Right speaker") : "Speakers", channels: channels, role: .main)
             }, index: 0)
             _ = try run.passes.map { try makeRequest(outputChannels: $0.channels) }   // refuse before anything plays
@@ -760,8 +765,8 @@ public final class MeasurementWizardModel {
             stopLiveMeter()
             guard let o = outputDevice else { throw WizardRefusal.noOutputSelected }
             clearSweepRequest()
-            busy = true; sweepStopRequested = false
-            defer { busy = false; statusText = nil; progress = 0 }
+            beginSweepRun()
+            defer { endSweepRun() }
             var request: SweepRequest?
             while run.index < run.passes.count {
                 let k = run.index
@@ -774,6 +779,7 @@ public final class MeasurementWizardModel {
                 }
                 run.index += 1
             }
+            try sweepRun.checkNotAbandoned()
             // Store only after every pass of this position succeeded, so left and right stay paired.
             let measured = run.passes.compactMap(\.measured)
             let take = PositionTake(spot: spot, left: measured[0], right: isLeftRight && measured.count > 1 ? measured[1] : nil,
@@ -794,6 +800,8 @@ public final class MeasurementWizardModel {
                 run.index = run.passes.count - 1
                 ask(request, run: run)
             } else if isCentreOnly && allPositionsDone && outcome != nil { step = .result }
+        } catch is CancellationError {
+            error = nil
         } catch {
             self.error = ErrorMapper.map(error, context: "Measurement")
         }
@@ -1218,17 +1226,19 @@ public final class MeasurementWizardModel {
     /// with the mic at the reference spot; then work out its level, delay, polarity and EQ (`refreshSubwoofer`).
     public func measureSubwoofer() async { await measureSubwoofer(resuming: nil) }
 
-    func measureSubwoofer(resuming: SweepRun?) async {
+    func measureSubwoofer(resuming: AdaptiveSweepRun?) async {
         guard !busy else { return }
         guard fit != nil, let channels = subwooferSweepChannels else { return refuse(.noFit) }
         do {
             // What the crossover lets through and the sub's own EQ covers.
             let pass = makePass(label: "Subwoofer", channels: channels, role: .subwoofer, wanted: 20...(2 * crossoverFrequency))
-            subwooferMeasurement = try await sweepOnce(resuming ?? SweepRun(purpose: .subwoofer, passes: [pass], index: 0),
+            subwooferMeasurement = try await sweepOnce(resuming ?? AdaptiveSweepRun(purpose: .subwoofer, passes: [pass], index: 0),
                                                        status: "Measuring the subwoofer…")
             savedProfile = nil; verification = nil; rightVerification = nil   // save again to keep the sub
             error = nil
             await refreshSubwoofer()
+        } catch is CancellationError {
+            error = nil
         } catch {
             self.error = ErrorMapper.map(error, context: "Subwoofer measurement")
         }
@@ -1237,18 +1247,38 @@ public final class MeasurementWizardModel {
     /// Sweeps the single pass of `run`: the same guarded request as every other sweep (setup checks, level ceiling,
     /// physical-output confirmation, microphone permission). Returns the best measurement so far; when that isn't good
     /// enough, `sweepRequest` says what to do. The caller checks `busy` first.
-    func sweepOnce(_ run: SweepRun, status: String) async throws -> PositionMeasurement {
+    func sweepOnce(_ run: AdaptiveSweepRun, status: String) async throws -> PositionMeasurement {
         var run = run
         _ = try makeRequest(outputChannels: run.passes[0].channels, level: sweepLevel(run.passes[0].role))
         try await ensureMicrophone()
         stopLiveMeter()
         clearSweepRequest()
-        busy = true; sweepStopRequested = false
-        defer { busy = false; statusText = nil; progress = 0 }
+        beginSweepRun()
+        defer { endSweepRun() }
         let request = try await sweep(&run.passes[0], status: status)
         if let request { ask(request, run: run) }
         guard let m = run.passes[0].measured else { throw MeasurementError.emptyInput }
         return m
+    }
+
+    // MARK: Abandoning a sweep run
+
+    /// Explicit user action: silence the running sweep at once and drop the whole run (in left/right mode both
+    /// speakers of it). Earlier measurements stay as they were.
+    public func abandonSweep() {
+        guard canAbandonSweep else { return }
+        statusText = "Stopping…"
+        sweepRun.abandon()
+    }
+
+    private func beginSweepRun() {
+        busy = true; sweepStopRequested = false
+        sweepRun.begin()
+    }
+
+    private func endSweepRun() {
+        sweepRun.end()
+        busy = false; statusText = nil; progress = 0
     }
 
     // MARK: Verify
@@ -1266,8 +1296,8 @@ public final class MeasurementWizardModel {
             let sweep = LogSweep(config: WizardAnalysis.sweepConfig(sampleRate: dev.sampleRate, levelDBFS: levelDBFS,
                                                                     duration: sweepDuration, repeats: repeatsPerPlay))
             let fits: [FitResult] = stereoFit.map { [$0.left, $0.right] } ?? [fit]
-            busy = true
-            defer { busy = false; statusText = nil; progress = 0 }
+            beginSweepRun()
+            defer { endSweepRun() }
             let micCal = effectiveMicCalibration
             let tolerance = verificationToleranceDB
             var results: [VerificationOutcome] = []
@@ -1286,9 +1316,12 @@ public final class MeasurementWizardModel {
                                                  usableRange: m.quality.usableRange, regions: regions)
                 }.value)
             }
+            try sweepRun.checkNotAbandoned()
             verification = results.first
             rightVerification = isLeftRight && results.count > 1 ? results[1] : nil
             step = .verify
+            error = nil
+        } catch is CancellationError {
             error = nil
         } catch {
             self.error = ErrorMapper.map(error, context: "Verification")

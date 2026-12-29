@@ -53,7 +53,7 @@ struct SweepPass: Sendable {
 }
 
 /// A run that stopped to ask, with what is needed to carry on.
-struct SweepRun: Sendable {
+struct AdaptiveSweepRun: Sendable {
     enum Purpose: Sendable, Equatable {
         case position(Int), subwoofer, hardwareMains, hardwareSubwoofer, hardwareCheck
     }
@@ -177,7 +177,7 @@ extension MeasurementWizardModel {
             }
         }
         defer { feed.finish(); drawing.cancel() }
-        let take = try await app.environment.audio.playRecord(request, signal: signal) { rows in
+        let take = try await sweepRun.play(app.environment.audio, request, signal: signal) { rows in
             if let mic = rows.first { feed.yield(mic) }
         }
         feed.finish()
@@ -232,6 +232,7 @@ extension MeasurementWizardModel {
                 try p.add(take: take, plan: plan, sweep: sweep, micCal: micCal)
                 return p
             }.value
+            try sweepRun.checkNotAbandoned()
             pass = analysed
             noteHeard(take: take, level: plan.levelDBFS, role: pass.role)
 
@@ -269,7 +270,7 @@ extension MeasurementWizardModel {
     // MARK: Asking
 
     /// Stops the run at `run.index` with a question for the user.
-    func ask(_ request: SweepRequest, run: SweepRun) {
+    func ask(_ request: SweepRequest, run: AdaptiveSweepRun) {
         let pass = run.passes[run.index]
         pendingRun = run
         sweepRequest = PendingSweepRequest(request: request, label: pass.label, role: pass.role, confidence: pass.measured?.confidence,
@@ -304,7 +305,8 @@ extension MeasurementWizardModel {
         await resume(run)
     }
 
-    private func resume(_ run: SweepRun) async {
+    private func resume(_ run: AdaptiveSweepRun) async {
+        let stopped = (pendingRun, sweepRequest)
         switch run.purpose {
         case .position(let spot): await measure(spot: spot, resuming: run)
         case .subwoofer: await measureSubwoofer(resuming: run)
@@ -312,6 +314,8 @@ extension MeasurementWizardModel {
         case .hardwareSubwoofer: await measureHardwareSubwoofer(resuming: run)
         case .hardwareCheck: await checkHardwareSettings(resuming: run)
         }
+        // "Stop sweep" drops only the new sweeps: back to the question, with what was captured before it.
+        if sweepRun.abandoned, sweepRequest == nil { (pendingRun, sweepRequest) = stopped }
     }
 
     // MARK: Display

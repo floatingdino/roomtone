@@ -65,6 +65,7 @@ public struct MicCalibrationView: View {
                 ProgressView(value: model.progress).frame(width: 160)
                 Text(model.statusText ?? "").font(.caption).foregroundStyle(.secondary)
             }
+            if model.canAbandonSweep { StopSweepButton { model.abandonSweep() } }
             Spacer()
             nextButton
         }

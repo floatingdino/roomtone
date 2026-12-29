@@ -133,6 +133,25 @@ final class AdaptiveSweepWizardTests: XCTestCase {
         XCTAssertGreaterThan(h.audio.callCount, 2)
     }
 
+    func testStopSweepDuringAFollowUpKeepsWhatWasCapturedBefore() async throws {
+        let h = try Harness(audio: .loopback(gainDB: 8, noiseDBFS: -50, roomMode: nil)); defer { h.cleanup() }
+        let runner = StreamingRunner(h.audio)
+        let (_, w) = await makeWizard(h, runner: runner)
+        await w.playLevelCheck()
+        await w.measureNextPosition()
+        let request = try XCTUnwrap(w.sweepRequest), takes = w.takes.count
+        runner.halfway = { await w.abandonSweep() }
+        await w.continueSweeps(raisingLimit: true)
+        XCTAssertNil(w.error)
+        XCTAssertFalse(w.busy)
+        XCTAssertNil(w.liveSweep)
+        XCTAssertEqual(w.sweepRequest, request)
+        XCTAssertEqual(w.takes.count, takes)
+        runner.halfway = nil
+        await w.continueSweeps()
+        XCTAssertGreaterThan(w.takes[0].left.sweepCount, 1)
+    }
+
     func testTheCurveIsDrawnWhileTheSweepPlays() async throws {
         let h = try Harness(audio: .loopback(gainDB: 20, noiseDBFS: -90, roomMode: nil)); defer { h.cleanup() }
         let runner = StreamingRunner(h.audio)

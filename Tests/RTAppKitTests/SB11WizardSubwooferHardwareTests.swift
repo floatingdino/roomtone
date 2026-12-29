@@ -22,9 +22,13 @@ final class SharedSubRoomRunner: MeasurementAudioRunning, @unchecked Sendable {
     private var _requests: [PlayRecordRequest] = []
     var state: State { get { lock.withLock { _state } } set { lock.withLock { _state = newValue } } }
     var requests: [PlayRecordRequest] { lock.withLock { _requests } }
+    /// Requests from this one on (0-based) keep playing until cancelled, like a long sweep.
+    private var _hangFrom = Int.max
+    var hangFrom: Int { get { lock.withLock { _hangFrom } } set { lock.withLock { _hangFrom = newValue } } }
 
     func playRecord(_ r: PlayRecordRequest, signal: [Float]) async throws -> RecordedTake {
-        let s: State = lock.withLock { _requests.append(r); return _state }
+        let (s, hang): (State, Bool) = lock.withLock { _requests.append(r); return (_state, _requests.count > _hangFrom) }
+        if hang { try await Task.sleep(nanoseconds: 60_000_000_000) }
         let ceiling = Float(pow(10, r.maxOutputGainDB / 20))
         let peak = signal.reduce(Float(0)) { max($0, abs($1)) }
         let scale: Float = peak > ceiling ? ceiling / peak : 1
@@ -101,7 +105,8 @@ final class SB11WizardSubwooferHardwareTests: XCTestCase {
         XCTAssertLessThan(a.setting.gainDB, 0, "the sub is 6 dB louder than the mains")
         XCTAssertLessThan(a.errorDB, a.currentErrorDB - 1)
         XCTAssertEqual(w.hardwareAdviceLines.count, 3)
-        XCTAssertEqual(w.hardwarePlot?.traces.map(\.label), ["Main speakers", "Subwoofer (as advised)", "Target", "Together (predicted)"])
+        XCTAssertFalse(w.hardwareAdviceLines[0].contains("currently"), "unknown before a check sweep")
+        XCTAssertEqual(w.hardwarePlot?.traces.map(\.label), ["Main speakers", "Sub (advised)", "Target", "Together (predicted)"])
 
         // Controls off the advice: the check says which way to turn each.
         room.state = .init(lowPassHz: a.setting.lowPassHz + 40, gainDB: a.setting.gainDB + 4, inverted: !a.setting.inverted)
@@ -114,6 +119,16 @@ final class SB11WizardSubwooferHardwareTests: XCTestCase {
         XCTAssertTrue(c.instructions.contains { $0.contains("volume down") }, "\(c.instructions)")
         XCTAssertTrue(c.instructions.contains { $0.contains("low-pass down") }, "\(c.instructions)")
         XCTAssertTrue(c.instructions.contains { $0.contains("phase switch") }, "\(c.instructions)")
+        XCTAssertEqual(w.hardwareAdviceLines[0], String(format: "Low-pass (crossover) knob: about %.0f Hz (currently about %.0f Hz)",
+                                                        a.setting.lowPassHz, c.reading.setting.lowPassHz))
+        XCTAssertEqual(w.hardwarePlot?.traces.map(\.label), ["Main speakers", "Sub (advised)", "Sub (current)",
+                                                              "Target", "Together (predicted)", "Together (measured)"])
+        // A sweep the model can't explain, or a reading at the end of the range, is not passed off as a value.
+        w.hardwareCheck?.reading.setting.lowPassHz = 200
+        XCTAssertTrue(w.hardwareAdviceLines[0].hasSuffix("(currently 200 Hz or higher)"), w.hardwareAdviceLines[0])
+        w.hardwareCheck?.reading.residualDB = WizardHardwareCheck.maxResidualDB + 1
+        XCTAssertFalse(w.hardwareAdviceLines[0].contains("currently"))
+        XCTAssertFalse(w.hardwarePlot?.traces.contains { $0.label == "Sub (current)" } == true)
 
         // As advised: the check agrees and the measured sum is what was predicted.
         room.state = .init(lowPassHz: a.setting.lowPassHz, gainDB: a.setting.gainDB, inverted: a.setting.inverted)
@@ -135,6 +150,53 @@ final class SB11WizardSubwooferHardwareTests: XCTestCase {
         XCTAssertNotNil(w.hardwareAdvice, "kept while the positions are measured")
         for _ in 0..<4 { w.back() }
         XCTAssertEqual(w.step, .subwooferSetup)
+    }
+
+    /// "Stop sweep": the run ends at once, nothing of it is kept, and what was measured before stays.
+    func testAbandoningASweepRun() async throws {
+        let h = try Harness(); defer { h.cleanup() }
+        let (w, room) = await makeWizard(h)
+        func abandon(afterRequests n: Int, _ run: @escaping @MainActor () async -> Void) async {
+            let from = room.requests.count
+            room.hangFrom = from + n - 1
+            let start = Date()
+            let t = Task { await run() }
+            while room.requests.count < from + n, Date().timeIntervalSince(start) < 20 { try? await Task.sleep(nanoseconds: 5_000_000) }
+            XCTAssertEqual(room.requests.count, from + n)
+            XCTAssertTrue(w.busy && w.canAbandonSweep)
+            let stopped = Date()
+            w.abandonSweep()
+            XCTAssertFalse(w.canAbandonSweep)
+            await t.value
+            XCTAssertLessThan(Date().timeIntervalSince(stopped), 2)
+            XCTAssertFalse(w.busy)
+            XCTAssertNil(w.error, "stopping is not an error: \(String(describing: w.error))")
+            XCTAssertNil(w.statusText)
+            room.hangFrom = .max
+        }
+        await abandon(afterRequests: 1) { await w.playLevelCheck() }
+        XCTAssertNil(w.lastReading)
+        await measureBoth(w, room)
+        XCTAssertFalse(w.canAbandonSweep)
+        let advice = try XCTUnwrap(w.hardwareAdvice)
+        await abandon(afterRequests: 1) { await w.measureHardwareMains() }
+        XCTAssertEqual(w.hardwareAdvice, advice)
+        XCTAssertNil(w.hardwareProblem)
+
+        // Left/right: stopped on the right speaker, the left one's sweep is dropped with it.
+        room.state = .init()
+        await abandon(afterRequests: 2) { await w.measureNextPosition() }
+        XCTAssertTrue(w.takes.isEmpty)
+        XCTAssertNil(w.outcome)
+
+        // The next run is unaffected, and a stopped verification leaves no result.
+        await w.measureNextPosition()
+        XCTAssertEqual(w.takes.count, 1)
+        await w.runFit()
+        w.saveProfile()
+        await abandon(afterRequests: 1) { await w.runVerification() }
+        XCTAssertNil(w.verification)
+        XCTAssertNotNil(w.savedProfile)
     }
 
     func testWithoutALoopbackThePhaseSwitchIsLeftToTheListener() async throws {

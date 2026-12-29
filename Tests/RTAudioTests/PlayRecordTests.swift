@@ -37,6 +37,20 @@ final class PlayRecordTests: XCTestCase {
 
     // MARK: Loopback on the virtual Wing Simulator (no physical output)
 
+    /// Cancelling the task ends a long run at once (virtual device, silent signal).
+    func testCancellingTheTaskStopsTheRun() async throws {
+        guard let wing = TestEnv.loopbackDevice() else { throw XCTSkip("Wing Simulator not installed") }
+        let sr = wing.nominalSampleRate
+        let session = PlayRecordSession(.init(outputDeviceUID: wing.uid, outputChannels: [2], inputDeviceUID: wing.uid, inputChannels: [2],
+                                              sampleRate: sr, maxOutputGainDB: -40))
+        let run = Task { try await session.runAsync(signal: [[Float](repeating: 0, count: Int(sr * 20))]) }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let stopped = Date()
+        run.cancel()
+        do { _ = try await run.value; XCTFail("not cancelled") } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
+        XCTAssertLessThan(Date().timeIntervalSince(stopped), 2)
+    }
+
     /// Wing Simulator loops output N → input N. Needs Microphone permission for the test process's
     /// responsible app (without it the HAL delivers silent input, which this test reports as a skip).
     func testLoopbackOnVirtualDeviceIsSampleAccurate() throws {

@@ -158,6 +158,10 @@ final class FakeAudioRunner: MeasurementAudioRunning, @unchecked Sendable {
     private(set) var requests: [PlayRecordRequest] = []
     private(set) var signals: [[Float]] = []
 
+    /// Requests from this one on (0-based) keep playing until cancelled, like a long sweep.
+    private var _hangFrom = Int.max
+    var hangFrom: Int { get { lock.withLock { _hangFrom } } set { lock.withLock { _hangFrom = newValue } } }
+
     init(_ behaviour: Behaviour) { self.behaviour = behaviour }
 
     var callCount: Int { lock.withLock { requests.count } }
@@ -166,6 +170,7 @@ final class FakeAudioRunner: MeasurementAudioRunning, @unchecked Sendable {
         let (b, spk, capsules): (Behaviour, [Int: (gainDB: Double, mode: PEQFilter?)], [Int: [PEQFilter]]) = lock.withLock {
             requests.append(request); signals.append(signal); return (behaviour, speakers, inputCapsules)
         }
+        if callCount > hangFrom { try await Task.sleep(nanoseconds: 60_000_000_000) }
         // PlayRecordSession's ceiling guard.
         let ceiling = Float(pow(10, request.maxOutputGainDB / 20))
         let peak = signal.reduce(Float(0)) { max($0, abs($1)) }

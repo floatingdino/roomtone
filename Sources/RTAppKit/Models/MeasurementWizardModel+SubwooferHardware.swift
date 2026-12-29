@@ -111,7 +111,7 @@ extension MeasurementWizardModel {
     /// Band the advice is worked out over, Hz.
     private static let hardwareBand: ClosedRange<Double> = 20...300
 
-    private func hardwareSweep(_ purpose: SweepRun.Purpose, _ what: String, label: String, status: String, resuming: SweepRun?) async -> PositionMeasurement? {
+    private func hardwareSweep(_ purpose: AdaptiveSweepRun.Purpose, _ what: String, label: String, status: String, resuming: AdaptiveSweepRun?) async -> PositionMeasurement? {
         guard !busy else { return nil }
         guard hasSharedSubwoofer, canStartMeasuring else {
             error = ErrorMapper.map(levelRefusal ?? setupProblems.first ?? .levelNotChecked)
@@ -119,10 +119,13 @@ extension MeasurementWizardModel {
         }
         do {
             let pass = makePass(label: label, channels: hardwareSweepChannels, role: .subwoofer, wanted: Self.hardwareBand)
-            let m = try await sweepOnce(resuming ?? SweepRun(purpose: purpose, passes: [pass], index: 0), status: status)
+            let m = try await sweepOnce(resuming ?? AdaptiveSweepRun(purpose: purpose, passes: [pass], index: 0), status: status)
             error = nil
             hardwareProblem = hardwareRefusal(m, what: what)
             return hardwareProblem == nil ? m : nil
+        } catch is CancellationError {
+            error = nil
+            return nil
         } catch {
             self.error = ErrorMapper.map(error, context: "Subwoofer setup")
             return nil
@@ -132,7 +135,7 @@ extension MeasurementWizardModel {
     /// Explicit user action: sweep the main speakers with the subwoofer switched off.
     public func measureHardwareMains() async { await measureHardwareMains(resuming: nil) }
 
-    func measureHardwareMains(resuming: SweepRun?) async {
+    func measureHardwareMains(resuming: AdaptiveSweepRun?) async {
         guard let m = await hardwareSweep(.hardwareMains, "the main speakers", label: "Main speakers", status: "Measuring the main speakers alone…", resuming: resuming) else { return }
         hardwareMains = m
         hardwareCheck = nil
@@ -142,7 +145,7 @@ extension MeasurementWizardModel {
     /// Explicit user action: sweep the subwoofer with the main speakers switched off and its low-pass fully open.
     public func measureHardwareSubwoofer() async { await measureHardwareSubwoofer(resuming: nil) }
 
-    func measureHardwareSubwoofer(resuming: SweepRun?) async {
+    func measureHardwareSubwoofer(resuming: AdaptiveSweepRun?) async {
         guard let m = await hardwareSweep(.hardwareSubwoofer, "the subwoofer", label: "Subwoofer", status: "Measuring the subwoofer alone…", resuming: resuming) else { return }
         hardwareSubwoofer = m
         hardwareCheck = nil
@@ -166,7 +169,7 @@ extension MeasurementWizardModel {
     /// Explicit user action: sweep mains and subwoofer together with the controls set, and read back where they are.
     public func checkHardwareSettings() async { await checkHardwareSettings(resuming: nil) }
 
-    func checkHardwareSettings(resuming: SweepRun?) async {
+    func checkHardwareSettings(resuming: AdaptiveSweepRun?) async {
         guard let advice = hardwareAdvice, let r = hardwareResponses else { return }
         guard let m = await hardwareSweep(.hardwareCheck, "the main speakers and subwoofer together", label: "Main speakers and subwoofer",
                                           status: "Checking the subwoofer's settings…", resuming: resuming) else { return }
@@ -202,13 +205,28 @@ extension MeasurementWizardModel {
                                    measured: FrequencyResponse(frequencies: on, magnitudeDB: c), errorDB: err, instructions: todo)
     }
 
+    /// Where the last check sweep read the controls. Nil before a check, and when the model doesn't explain the sweep.
+    private var currentReading: SubwooferHardwareAdvisor.Reading? {
+        hardwareCheck.flatMap { $0.reading.residualDB <= WizardHardwareCheck.maxResidualDB ? $0.reading : nil }
+    }
+
+    /// "currently about 80 Hz": the low-pass knob in `currentReading`. At either end of the range searched the knob
+    /// may be further still.
+    private var currentLowPassNote: String? {
+        guard let r = currentReading else { return nil }
+        let hz = r.setting.lowPassHz, range = hardwareOptions.lowPassRange
+        if hz >= range.upperBound { return String(format: "currently %.0f Hz or higher", hz) }
+        if hz <= range.lowerBound { return String(format: "currently %.0f Hz or lower", hz) }
+        return String(format: "currently about %.0f Hz", hz)
+    }
+
     /// The advice as lines to act on.
     public var hardwareAdviceLines: [String] {
         guard let a = hardwareAdvice else { return [] }
         let s = a.setting
         let volume = abs(s.gainDB) < 0.75 ? "leave it where it is"
             : String(format: "turn it %@ about %.0f dB from where it is", s.gainDB < 0 ? "down" : "up", abs(s.gainDB).rounded())
-        return [String(format: "Low-pass (crossover) knob: about %.0f Hz", s.lowPassHz),
+        return [String(format: "Low-pass (crossover) knob: about %.0f Hz", s.lowPassHz) + (currentLowPassNote.map { " (\($0))" } ?? ""),
                 "Volume: \(volume)",
                 "Phase switch: " + (a.polarityKnown ? (s.inverted ? "180°" : "0°") : "try 0° and 180°, keep the one with more bass")]
     }
@@ -237,16 +255,19 @@ extension MeasurementWizardModel {
         subwoofer: "Switch the main speakers off (or unplug them) and the subwoofer on. Turn its low-pass (crossover) knob as high as it goes, or to LFE/bypass, set its phase switch to 0° and leave its volume where you normally have it.",
         check: "Set the subwoofer as advised, switch everything on and check. Dial markings are rough: the check reads back where the controls really are.")
 
-    /// The step's plot: the main speakers, the subwoofer as advised, the target, the predicted sum and (after a check)
-    /// the measured one, with the target's mean over the band at 0 dB.
+    /// The step's plot: the main speakers, the subwoofer as advised and (after a check) as it is set now, the target,
+    /// the predicted sum and (after a check) the measured one, with the target's mean over the band at 0 dB.
     public var hardwarePlot: PlotModel? {
         guard let a = hardwareAdvice, let r = hardwareResponses, let mains = r.mains.resampled(to: a.predicted.frequencies) else { return nil }
         let ref = a.target.magnitudeDB.reduce(0, +) / Double(max(1, a.target.magnitudeDB.count))
         func flat(_ x: FrequencyResponse) -> FrequencyResponse { FrequencyResponse(frequencies: x.frequencies, magnitudeDB: x.magnitudeDB).offset(by: -ref) }
         var traces = [PlotTrace(label: "Main speakers", role: .measurement, response: flat(mains)),
-                      PlotTrace(label: "Subwoofer (as advised)", role: .reference, response: flat(a.subBranch)),
+                      PlotTrace(label: "Sub (advised)", role: .reference, response: flat(a.subBranch)),
                       PlotTrace(label: "Target", role: .target, response: flat(a.target)),
                       PlotTrace(label: "Together (predicted)", role: .predicted, response: flat(a.predicted))]
+        if let now = currentReading {
+            traces.insert(PlotTrace(label: "Sub (current)", role: .reference, response: flat(now.subBranch)), at: 2)
+        }
         if let c = hardwareCheck { traces.append(PlotTrace(label: "Together (measured)", role: .verification, response: flat(c.measured))) }
         return PlotModel(traces: traces, dbRange: -24...12)
     }
