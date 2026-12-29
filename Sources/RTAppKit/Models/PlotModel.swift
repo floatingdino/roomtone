@@ -207,6 +207,19 @@ public struct PlotModel: Equatable, Sendable {
         return PlotModel(traces: traces, usableRange: trustedRange, dbRange: range, shadeUntrusted: true)
     }
 
+    /// Least top of the level scale under a live spectrum, dB. The music's 200 Hz–2 kHz mean sits on the target (about
+    /// 0 dB) and is eased over seconds, so bass and loud moments rise well above the measured curves' own range.
+    public static let liveSpectrumTopDB = 24.0
+
+    /// This plot with room above the curves for a live spectrum: the top of the scale at least `liveSpectrumTopDB`.
+    /// The bottom is kept, and so are difference plots (their range is symmetric and fitted to the curves).
+    public func withLiveSpectrumHeadroom() -> PlotModel {
+        guard !isDeviation else { return self }
+        var p = self
+        p.dbRange = dbRange.lowerBound...max(dbRange.upperBound, Self.liveSpectrumTopDB)
+        return p
+    }
+
     /// A plot of just an EQ curve (e.g. a profile without a stored measurement).
     public static func correctionOnly(_ eq: FrequencyResponse, label: String = "Correction") -> PlotModel {
         PlotModel(traces: [PlotTrace(label: label, role: .correction, response: eq)],

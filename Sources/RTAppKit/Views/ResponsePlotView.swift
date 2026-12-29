@@ -163,7 +163,8 @@ public struct ResponsePlotView: View {
     public var body: some View {
         let shown = model.displayed(with: smoothing)
         let deviation = shown.showsDeviation(mode)
-        let drawn = deviation ? (shown.deviation() ?? shown) : shown
+        let base = deviation ? (shown.deviation() ?? shown) : shown
+        let drawn = hasLiveOverlay ? base.withLiveSpectrumHeadroom() : base
         let styles = shown.seriesStyles
         VStack(alignment: .leading, spacing: compact ? 3 : 5) {
             if showLegend {
